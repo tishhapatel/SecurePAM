@@ -5,6 +5,7 @@ import ThemeToggle from '@/theme/ThemeToggle';
 import { useTheme } from '@/theme/ThemeProvider';
 import { getApiErrorMessage } from '@/api/errors';
 import { ErrorBanner, Skeleton } from '@/components/Feedback';
+import MfaEnrollmentModal from '@/components/MfaEnrollmentModal';
 import { useAuth } from '@/hooks/useAuth';
 import type { ServiceHealth } from '@/types';
 
@@ -158,6 +159,7 @@ function RiskThresholdCard() {
 export default function SettingsPage() {
   const { user, hasPermission } = useAuth();
   const { resolved } = useTheme();
+  const [showMfaModal, setShowMfaModal] = useState(false);
   const summary = useQuery({ queryKey: ['settings-summary'], queryFn: settingsApi.summary });
   const health = useQuery({ queryKey: ['health-detailed'], queryFn: healthApi.detailed, refetchInterval: 15000 });
   const authConfig = useQuery({ queryKey: ['auth-config'], queryFn: authApi.getConfig });
@@ -189,9 +191,18 @@ export default function SettingsPage() {
               <Row label="Multi-factor authentication" value={d?.mfa_provider ?? '—'} />
               {d?.mfa_self_service && accountUrl ? (
                 <Row label="Manage your authenticator" value={
-                  <a className="text-blue-400 hover:underline" href={accountUrl} target="_blank" rel="noopener noreferrer">
-                    Keycloak account security ↗
-                  </a>} />
+                  <span className="inline-flex items-center gap-3">
+                    <button
+                      type="button"
+                      className="text-blue-400 hover:underline"
+                      onClick={() => setShowMfaModal(true)}
+                    >
+                      Configure TOTP MFA
+                    </button>
+                    <a className="text-gray-400 hover:text-blue-400 hover:underline text-xs" href={accountUrl} target="_blank" rel="noopener noreferrer">
+                      Keycloak console ↗
+                    </a>
+                  </span>} />
               ) : (
                 <Row label="Manage your authenticator" value={<span className="text-gray-500">Not applicable to development accounts</span>} />
               )}
@@ -279,6 +290,7 @@ export default function SettingsPage() {
           ) : null}
         </section>
       </div>
+      {showMfaModal && <MfaEnrollmentModal onClose={() => setShowMfaModal(false)} />}
     </div>
   );
 }

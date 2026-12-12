@@ -203,6 +203,8 @@ export default function Sessions() {
                 sessionId={live.session_id}
                 sessionNumber={live.session_number}
                 ticket={live.ticket}
+                bootstrapTicket={live.bootstrap_ticket}
+                bootstrapUrl={live.bootstrap_url}
                 proxyUrl={live.proxy_url}
                 username={user.username}
                 onStateChange={(state) => { if (state === 'closed' || state === 'error') refresh(); }}

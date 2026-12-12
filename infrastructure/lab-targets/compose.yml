@@ -1,0 +1,92 @@
+# Lightweight Docker Target Hosts for SecurePAM local end-to-end verification & demos.
+# Runs on an isolated target network connected to SecurePAM gateways only (never exposed publicly).
+# Services:
+#   - lab-ssh-target:     Ubuntu/OpenSSH target on 127.0.0.1:2222 (user: pam_lab)
+#   - lab-desktop-target: XFCE/XRDP target on 127.0.0.1:3389 + securepam-net:3389 (user: ubuntu)
+#   - lab-web-target:     Dynamic internal admin web app (login, session cookies, dashboard, CSS/JS,
+#                         redirects, forms, WebSocket) on 127.0.0.1:8088 + securepam-net:8088
+services:
+  lab-ssh-target:
+    image: linuxserver/openssh-server:latest
+    container_name: securepam-lab-ssh-target
+    hostname: lab-ssh-target
+    restart: unless-stopped
+    mem_limit: 192m
+    environment:
+      PUID: "1000"
+      PGID: "1000"
+      TZ: "Etc/UTC"
+      USER_NAME: "pam_lab"
+      USER_PASSWORD: ${LAB_SSH_PASSWORD:?Set LAB_SSH_PASSWORD in infrastructure/lab-targets/.env}
+      PASSWORD_ACCESS: "true"
+      SUDO_ACCESS: "false"
+    ports:
+      - "127.0.0.1:2222:2222"
+    volumes:
+      - lab_ssh_target_config:/config
+    networks:
+      - lab-targets-net
+      - securepam-net
+
+  lab-desktop-target:
+    image: scottyhardy/docker-remote-desktop:latest
+    container_name: securepam-lab-desktop-target
+    hostname: lab-desktop-target
+    restart: unless-stopped
+    mem_limit: 768m
+    shm_size: 256m
+    entrypoint: ["/bin/bash", "/usr/local/bin/lab-rdp-entrypoint.sh"]
+    secrets:
+      - lab_rdp_password
+    volumes:
+      - ./rdp-entrypoint.sh:/usr/local/bin/lab-rdp-entrypoint.sh:ro
+    ports:
+      - "127.0.0.1:3389:3389"
+    networks:
+      lab-targets-net:
+        aliases:
+          - desktop-target-01
+      securepam-net:
+        aliases:
+          - desktop-target
+          - desktop-target-01
+
+  lab-web-target:
+    build:
+      context: ./web
+      dockerfile: Dockerfile
+    container_name: securepam-lab-web-target
+    hostname: lab-web-target
+    restart: unless-stopped
+    mem_limit: 128m
+    environment:
+      LAB_WEB_USER: ${LAB_WEB_USER:-opsadmin}
+      LAB_WEB_PASSWORD: ${LAB_WEB_PASSWORD:-LabWebPass2026!}
+    ports:
+      - "127.0.0.1:8088:8088"
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8088/health', timeout=2)\""]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    networks:
+      lab-targets-net:
+        aliases:
+          - lab-web-target
+      securepam-net:
+        aliases:
+          - lab-web-target
+
+secrets:
+  lab_rdp_password:
+    file: ./.rdp_password
+
+volumes:
+  lab_ssh_target_config:
+
+networks:
+  lab-targets-net:
+    driver: bridge
+  securepam-net:
+    external: true
+    name: securepam_securepam-net

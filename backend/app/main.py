@@ -65,23 +65,39 @@ async def _keycloak_mfa_sync_loop() -> None:
 async def _recording_reconcile_loop() -> None:
     """Reconcile expired JIT grants/approvals/sessions, stale recordings, retention, metrics, and Risk Centre."""
     from app.api.v1.health import _check_idp, _check_siem, _check_ssh_gateway, _check_vault, _check_rdp_gateway, _check_recording_storage
+    from app.core.audit import export_integrity_checkpoint
     from app.core.metrics import update_pam_metrics
     from app.services import browser_isolation, risk_detector
-    from app.services.lifecycle_scheduler import reconcile_expired_grants, reconcile_recording_retention
+    from app.services.credential_rotation import reconcile_scheduled_rotations
+    from app.services.lifecycle_scheduler import (
+        reconcile_expired_grants,
+        reconcile_recording_retention,
+        try_acquire_scheduler_leader,
+    )
     from app.services.recording_reconciler import reconcile_stale_recordings
 
     tick = 0
     while True:
         try:
             async with async_session_factory() as db:
-                lifecycle = await reconcile_expired_grants(db)
-            if any(lifecycle.values()):
-                logger.info("lifecycle_reconciled", **lifecycle)
+                if await try_acquire_scheduler_leader(db):
+                    lifecycle = await reconcile_expired_grants(db)
+                    if any(lifecycle.values()):
+                        logger.info("lifecycle_reconciled", **lifecycle)
 
             async with async_session_factory() as db:
-                failed = await reconcile_stale_recordings(db)
-            if failed:
-                logger.warning("recordings_reconciled_failed", count=len(failed))
+                if await try_acquire_scheduler_leader(db):
+                    failed = await reconcile_stale_recordings(db)
+                    if failed:
+                        logger.warning("recordings_reconciled_failed", count=len(failed))
+
+            if tick % 15 == 0:  # Scheduled credential rotations & audit checkpoints every 15 minutes
+                async with async_session_factory() as db:
+                    if await try_acquire_scheduler_leader(db):
+                        rot_stats = await reconcile_scheduled_rotations(db)
+                        if rot_stats.get("due"):
+                            logger.info("scheduled_rotations_reconciled", **rot_stats)
+                        await export_integrity_checkpoint(db)
 
             if settings.PROMETHEUS_ENABLED:
                 try:
@@ -313,18 +329,21 @@ async def request_context_middleware(request: Request, call_next):
 
 @app.middleware("http")
 async def security_headers_middleware(request: Request, call_next):
-    """Add security headers to all responses."""
+    """Add security headers to all responses, preserving route-specific headers on proxied web apps."""
     response: Response = await call_next(request)
-    response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["X-Frame-Options"] = "DENY"
-    response.headers["X-XSS-Protection"] = "1; mode=block"
-    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
-    # This is a pure JSON API — no inline scripts/styles are ever served, so
-    # the policy can stay maximally restrictive.
-    response.headers["Content-Security-Policy"] = (
-        "default-src 'none'; frame-ancestors 'none'; base-uri 'none'"
+    is_proxied_web = "/sessions/web-proxy/" in request.url.path and (
+        "/http" in request.url.path or request.url.path.endswith("/bootstrap")
     )
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    if not is_proxied_web:
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["X-XSS-Protection"] = "1; mode=block"
+        # Pure JSON API — no inline scripts/styles are ever served, so CSP stays maximally restrictive.
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'none'; frame-ancestors 'none'; base-uri 'none'"
+        )
     if not settings.DEV_MODE:
         response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
     return response

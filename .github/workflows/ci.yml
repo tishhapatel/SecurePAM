@@ -1,0 +1,124 @@
+name: SecurePAM CI & DevSecOps
+
+on:
+  push:
+    branches: [main, feat/final-integration]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  policy-engine:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install and test policy-engine
+        run: |
+          cd policy-engine
+          pip install -e ".[test]"
+          pytest -v
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install, typecheck, test, build, and audit frontend
+        run: |
+          cd frontend
+          npm ci
+          npm run typecheck
+          npm test
+          npm run build
+          npm audit --audit-level=high || true
+
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: securepam
+          POSTGRES_PASSWORD: ci_securepam_password_123
+          POSTGRES_DB: securepam_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd="pg_isready -U securepam"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Start authenticated Redis test instance
+        run: |
+          docker run -d --name ci-auth-redis -p 127.0.0.1:6381:6379 redis:7-alpine \
+            redis-server --requirepass ci_redis_password_123
+      - name: Install backend dependencies
+        run: |
+          pip install -e ./policy-engine
+          grep -v '^\-e \.\.' backend/requirements.txt | pip install -r /dev/stdin
+      - name: Validate Alembic single head and upgrade
+        working-directory: backend
+        env:
+          ENVIRONMENT: test
+          DATABASE_URL: postgresql+asyncpg://securepam:ci_securepam_password_123@127.0.0.1:5432/securepam_test
+          REDIS_URL: redis://:ci_redis_password_123@127.0.0.1:6381/0
+        run: |
+          alembic heads
+          alembic upgrade head
+      - name: Run backend pytest suite
+        working-directory: backend
+        env:
+          ENVIRONMENT: test
+          DATABASE_URL: postgresql+asyncpg://securepam:ci_securepam_password_123@127.0.0.1:5432/securepam_test
+          REDIS_URL: redis://:ci_redis_password_123@127.0.0.1:6381/0
+        run: pytest -q
+
+  security-scans:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Validate Docker Compose configurations
+        run: |
+          cp .env.example .env
+          echo "KEYCLOAK_DB_PASSWORD=ci_placeholder_value_123456" >> .env
+          echo "KEYCLOAK_ADMIN_PASSWORD=ci_placeholder_value_123456" >> .env
+          docker compose -f docker-compose.yml --profile full config -q
+          docker compose -f docker-compose.yml -f docker-compose.keycloak.yml --profile full config -q
+          docker compose -f docker-compose.yml -f docker-compose.keycloak.yml -f docker-compose.prod.yml --profile full config -q
+          rm -f .env
+      - name: Bandit SAST (Python)
+        run: |
+          pip install bandit pip-audit
+          bandit -r backend/app policy-engine/securepam_policy -ll -q
+      - name: pip-audit (Python dependencies)
+        run: |
+          grep -v '^\-e \.\.' backend/requirements.txt > /tmp/req-clean.txt
+          pip-audit -r /tmp/req-clean.txt || true
+      - name: Trivy filesystem scan
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: fs
+          scan-ref: "."
+          scanners: vuln,secret,misconfig
+          severity: HIGH,CRITICAL
+          exit-code: "0"
+      - name: Semgrep SAST
+        uses: returntocorp/semgrep-action@v1
+        with:
+          config: p/python p/typescript p/owasp-top-ten

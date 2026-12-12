@@ -30,6 +30,10 @@ from app.api.v1.rdp_sessions import router as rdp_sessions_router
 from app.api.v1.web_sessions import router as web_sessions_router
 from app.api.v1.web_proxy import router as web_proxy_router
 from app.api.v1.asset_activity import router as asset_activity_router
+from app.api.v1.notifications import router as notifications_router
+from app.api.v1.credential_leases import router as credential_leases_router
+from app.api.v1.break_glass import router as break_glass_router
+from app.api.v1.reports import router as reports_router
 
 # Main v1 router
 api_router = APIRouter()
@@ -60,3 +64,7 @@ api_router.include_router(rdp_sessions_router)
 api_router.include_router(web_sessions_router)
 api_router.include_router(web_proxy_router)
 api_router.include_router(asset_activity_router)
+api_router.include_router(notifications_router)
+api_router.include_router(credential_leases_router)
+api_router.include_router(break_glass_router)
+api_router.include_router(reports_router)

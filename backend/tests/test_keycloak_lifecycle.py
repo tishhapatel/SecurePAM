@@ -7,7 +7,7 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from httpx import AsyncClient
-from jose import jwt
+import jwt
 from sqlalchemy import select
 
 from app.auth.base import InvalidTokenError, TokenIdentity, is_step_up_mfa_satisfied

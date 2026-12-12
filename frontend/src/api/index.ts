@@ -70,6 +70,41 @@ export const authApi = {
 
   me: () =>
     apiClient.get<UserInfo>('/auth/me').then(r => r.data),
+
+  getMfaStatus: () =>
+    apiClient.get<{
+      mfa_enabled: boolean;
+      managed_by: string;
+      step_up_enforced: boolean;
+      step_up_max_age_seconds: number;
+      account_security_url?: string | null;
+      enroll_action_url?: string | null;
+      token_amr: string[];
+      token_acr?: string | null;
+      token_auth_time?: number | null;
+    }>('/auth/mfa/status').then(r => r.data),
+
+  startMfaEnrollment: () =>
+    apiClient.post<{
+      provider: string;
+      action: string;
+      enrollment_url: string;
+      account_security_url: string;
+      instructions: string;
+    }>('/auth/mfa/enroll').then(r => r.data),
+
+  syncMfaStatus: () =>
+    apiClient.post<{
+      mfa_enabled: boolean;
+      managed_by: string;
+      step_up_enforced: boolean;
+      step_up_max_age_seconds: number;
+      account_security_url?: string | null;
+      enroll_action_url?: string | null;
+      token_amr: string[];
+      token_acr?: string | null;
+      token_auth_time?: number | null;
+    }>('/auth/mfa/sync').then(r => r.data),
 };
 
 // --- Dashboard ---
@@ -201,6 +236,24 @@ export const auditApi = {
   list: (params?: ListParams) =>
     apiClient
       .get<PaginatedResponse<AuditLog>>('/audit/', { params })
+      .then(r => r.data),
+
+  verifyIntegrity: () =>
+    apiClient
+      .get<{
+        valid: boolean;
+        checked_count: number;
+        first_sequence: number | null;
+        last_sequence: number | null;
+        head_hash: string | null;
+        issues: Array<Record<string, unknown>>;
+        verified_at: string;
+      }>('/audit/integrity/verify')
+      .then(r => r.data),
+
+  exportCsv: (params?: { action?: string; severity?: string }) =>
+    apiClient
+      .get<Blob>('/audit/export', { params, responseType: 'blob' })
       .then(r => r.data),
 };
 

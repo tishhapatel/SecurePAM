@@ -65,6 +65,20 @@ class VaultRef(Base, UUIDMixin, TimestampMixin):
         DateTime(timezone=True), nullable=True
     )
     rotation_interval_days: Mapped[Optional[int]] = mapped_column(nullable=True)
+    rotation_status: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="ACTIVE", server_default="ACTIVE",
+        comment="ACTIVE, ROTATING, FAILED, QUARANTINED"
+    )
+    rotation_error: Mapped[Optional[str]] = mapped_column(
+        String(255), nullable=True,
+        comment="Sanitized last rotation error code (never contains secrets)"
+    )
+    post_session_rotation: Mapped[bool] = mapped_column(
+        default=False, server_default="false", nullable=False
+    )
+    quarantined: Mapped[bool] = mapped_column(
+        default=False, server_default="false", nullable=False
+    )
 
     # Status
     is_active: Mapped[bool] = mapped_column(default=True, nullable=False)

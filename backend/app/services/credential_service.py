@@ -38,6 +38,7 @@ exception is raised, per write_audit_log's commit-before-raise rule.
 
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import AsyncIterator, Optional
 from uuid import UUID
 
@@ -50,6 +51,7 @@ from app.core.deps import user_has_permission
 from app.models.access_request import AccessRequest
 from app.models.approval import Approval
 from app.models.asset import Asset
+from app.models.credential_lease import CredentialLease
 from app.models.jit_grant import JITGrant
 from app.models.session import Session
 from app.models.user import User
@@ -118,15 +120,28 @@ class CredentialService:
 
     @asynccontextmanager
     async def checkout(self, db: AsyncSession, req: CheckoutRequest) -> AsyncIterator[Credential]:
-        credential = await self._retrieve(db, req)
+        credential, lease_id = await self._retrieve_with_lease(db, req)
         try:
             yield credential
         finally:
             credential.wipe()
+            if lease_id is not None:
+                try:
+                    lease = await db.get(CredentialLease, lease_id)
+                    if lease is not None and lease.status == "CHECKED_OUT":
+                        lease.status = "CHECKED_IN"
+                        lease.checked_in_at = datetime.now(timezone.utc)
+                        await db.commit()
+                except Exception:
+                    pass
 
     # --- internals ---
 
     async def _retrieve(self, db: AsyncSession, req: CheckoutRequest) -> Credential:
+        cred, _ = await self._retrieve_with_lease(db, req)
+        return cred
+
+    async def _retrieve_with_lease(self, db: AsyncSession, req: CheckoutRequest) -> tuple[Credential, Optional[UUID]]:
         user = await self._load_user(db, req.user_id)
         access_request = await db.get(AccessRequest, req.access_request_id)
         session = await db.get(Session, req.session_id) if req.session_id else None
@@ -189,12 +204,27 @@ class CredentialService:
             await db.commit()
             raise CredentialUnavailable(exc.code) from None
 
+        grant = await db.get(JITGrant, req.jit_grant_id)
+        now = datetime.now(timezone.utc)
+        lease = CredentialLease(
+            user_id=req.user_id,
+            asset_id=req.asset_id,
+            session_id=session.id if session else None,
+            vault_ref_id=ref.id,
+            jit_grant_id=grant.id if grant else None,
+            checked_out_at=now,
+            expires_at=grant.expires_at if grant else now,
+            status="CHECKED_OUT",
+        )
+        db.add(lease)
+        await db.flush()
+
         await write_audit_log(
             db, action="CREDENTIAL_RETRIEVED", result="SUCCESS", severity="INFO",
-            metadata={**ref_meta, "secret_version": credential.version}, **audit,
+            metadata={**ref_meta, "secret_version": credential.version, "lease_id": str(lease.id)}, **audit,
         )
         await db.commit()
-        return credential
+        return credential, lease.id
 
     async def _load_user(self, db: AsyncSession, user_id: UUID) -> Optional[User]:
         result = await db.execute(
@@ -287,6 +317,8 @@ class CredentialService:
         if len(refs) > 1:
             return None, "AMBIGUOUS_CREDENTIAL_REFERENCE"
         ref = refs[0]
+        if ref.quarantined or ref.rotation_status == "QUARANTINED":
+            return None, "CREDENTIAL_QUARANTINED"
         if ref.provider != self.provider.name:
             return None, "PROVIDER_MISMATCH"
         if ref.secret_type not in SECRET_FIELDS:

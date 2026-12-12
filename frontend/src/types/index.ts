@@ -304,6 +304,9 @@ export interface SSHLaunchResponse {
   ws_url: string;
   mode?: 'STANDARD_PROXY' | 'ISOLATED_BROWSER';
   proxy_url?: string;
+  bootstrap_ticket?: string;
+  bootstrap_url?: string;
+  proxy_origin?: string | null;
 }
 
 /** POST /jit-grants/{id}/revoke. IDs and counts only — never credentials. */

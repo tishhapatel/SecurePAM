@@ -1,13 +1,15 @@
 """
 Standard Web Access Gateway (STANDARD_PROXY) — application-ID-scoped HTTP(S) & WS reverse proxy.
 
-Unlike ISOLATED_BROWSER (remote Xvfb/Chromium over noVNC), STANDARD_PROXY proxies registered
-internal web applications directly through FastAPI using strictly server-derived destinations:
-  * never reads or trusts a destination URL from query params, headers, or JSON body;
-  * resolves DNS at launch time, blocks loopback / link-local / metadata / reserved CIDRs, and
-    pins the resolved IP for the lifetime of the session (DNS-rebinding defense);
-  * validates live Session + active JITGrant + active User + active Application on EVERY request;
-  * enforces upload_allowed / download_allowed policy flags and rewrites same-origin redirects.
+Security guarantees:
+  * Strictly server-derived destinations from registered Application rows; never trusts client URLs.
+  * Resolves DNS at launch time, blocks loopback / link-local / metadata / reserved CIDRs AND PAM
+    control-plane hostnames, and pins the resolved IP for the lifetime of the session (DNS-rebinding defense).
+  * Per-session server-side upstream cookie jar: prevents cookie/session leakage across users,
+    sessions, or target applications and is wiped immediately on session termination/revocation.
+  * Validates live Session + active JITGrant + active User + active Application on EVERY request.
+  * Enforces request/response size limits, upload_allowed (blocking file/multipart/large uploads
+    while permitting normal HTML login forms), download_allowed, and same-origin redirect rewriting.
 """
 
 from __future__ import annotations
@@ -16,9 +18,10 @@ import ipaddress
 import logging
 import socket
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from http.cookies import SimpleCookie
 from typing import Dict, Optional, Tuple
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 import httpx
 
@@ -26,6 +29,36 @@ from app.core.config import settings
 from app.core.ssrf import SSRFValidationError, validate_application_target
 
 logger = logging.getLogger("securepam.web_proxy")
+
+MAX_REQUEST_BODY_BYTES = 10 * 1024 * 1024   # 10 MiB hard ceiling
+MAX_RESPONSE_BODY_BYTES = 20 * 1024 * 1024  # 20 MiB hard ceiling
+MAX_FORM_BODY_WHEN_UPLOAD_BLOCKED = 64 * 1024
+
+_CONTROL_PLANE_HOSTNAMES = frozenset({
+    "postgres",
+    "keycloak-postgres",
+    "redis",
+    "openbao",
+    "openbao-init",
+    "vault",
+    "keycloak",
+    "guacd",
+    "guacamole",
+    "browser-isolation",
+    "backend",
+    "frontend",
+    "nginx",
+    "prometheus",
+    "grafana",
+    "wazuh",
+    "wazuh.manager",
+    "wazuh-manager",
+    "wazuh.indexer",
+    "wazuh-indexer",
+    "wazuh.dashboard",
+    "wazuh-dashboard",
+    "metadata.google.internal",
+})
 
 _BLOCKED_CIDRS = tuple(
     ipaddress.ip_network(cidr)
@@ -54,6 +87,8 @@ _HOP_BY_HOP_HEADERS = frozenset({
     "upgrade",
     "host",
     "content-length",
+    "authorization",
+    "cookie",
 })
 
 
@@ -79,6 +114,8 @@ class StandardWebProxySession:
     download_allowed: bool = False
     upload_allowed: bool = False
     tls_pin_sha256: Optional[str] = None
+    # Isolated per-session server-side upstream cookie jar (never shared across users/apps)
+    upstream_cookies: Dict[str, str] = field(default_factory=dict)
 
 
 def is_proxy_ip_allowed(ip_str: str) -> bool:
@@ -104,7 +141,11 @@ def _resolve_dns(hostname: str, port: int):
 
 
 def resolve_and_pin_host(hostname: str, port: int, protocol: str) -> str:
-    """Validate target metadata and pin resolved safe IP against DNS rebinding."""
+    """Validate target metadata, block PAM control-plane services, and pin resolved safe IP."""
+    host_l = (hostname or "").strip().lower().rstrip(".")
+    if host_l in _CONTROL_PLANE_HOSTNAMES or any(host_l.startswith(f"{cp}.") for cp in _CONTROL_PLANE_HOSTNAMES):
+        raise ProxyDestinationError("DESTINATION_BLOCKED", "PAM control-plane hostnames cannot be proxied.")
+
     try:
         validate_application_target(hostname, port, protocol.upper())
     except SSRFValidationError as exc:
@@ -132,13 +173,51 @@ def normalize_subpath(subpath: str, start_path: str = "/") -> str:
     return cleaned
 
 
+def _is_upload_blocked(headers: dict[str, str], body: bytes, upload_allowed: bool) -> bool:
+    if upload_allowed or not body:
+        return False
+    ctype = ""
+    for k, v in headers.items():
+        if k.lower() == "content-type":
+            ctype = v.lower()
+            break
+    # Block multipart file uploads, binary octet-streams, or oversized bodies when upload_allowed=False.
+    if "multipart/form-data" in ctype or "application/octet-stream" in ctype:
+        return True
+    if len(body) > MAX_FORM_BODY_WHEN_UPLOAD_BLOCKED:
+        return True
+    # Permit standard HTML login/settings forms (application/x-www-form-urlencoded) and small JSON payloads.
+    if "application/x-www-form-urlencoded" in ctype or "application/json" in ctype:
+        return False
+    return True
+
+
+def _update_cookie_jar(jar: Dict[str, str], set_cookie_headers: list[str]) -> None:
+    """Merge upstream Set-Cookie headers into the per-session isolated cookie jar."""
+    for raw in set_cookie_headers:
+        sc = SimpleCookie()
+        try:
+            sc.load(raw)
+        except Exception:
+            continue
+        for name, morsel in sc.items():
+            max_age = morsel.get("max-age", "")
+            if str(max_age).strip() == "0" or morsel.value == "":
+                jar.pop(name, None)
+            else:
+                jar[name] = morsel.value
+
+
 class StandardWebProxyGateway:
-    """Registry and HTTP relay manager for live STANDARD_PROXY sessions."""
+    """Registry, isolated cookie jar, and HTTP relay manager for live STANDARD_PROXY sessions."""
 
     def __init__(self) -> None:
         self._live: Dict[uuid.UUID, StandardWebProxySession] = {}
 
     def register(self, entry: StandardWebProxySession) -> StandardWebProxySession:
+        existing = self._live.get(entry.session_id)
+        if existing is not None:
+            entry.upstream_cookies = existing.upstream_cookies
         self._live[entry.session_id] = entry
         return entry
 
@@ -146,7 +225,9 @@ class StandardWebProxyGateway:
         return self._live.get(session_id)
 
     async def close_connection(self, session_id: uuid.UUID) -> None:
-        self._live.pop(session_id, None)
+        entry = self._live.pop(session_id, None)
+        if entry is not None:
+            entry.upstream_cookies.clear()
 
     async def forward_http(
         self,
@@ -162,7 +243,10 @@ class StandardWebProxyGateway:
     ) -> Tuple[int, dict[str, str], bytes]:
         """Forward one HTTP(S) request strictly to the session's pinned_ip."""
         target_path = normalize_subpath(subpath, entry.start_path)
-        if body and not entry.upload_allowed:
+
+        if len(body) > MAX_REQUEST_BODY_BYTES:
+            raise ProxyDestinationError("REQUEST_TOO_LARGE", "Request body exceeds maximum proxy limit.")
+        if _is_upload_blocked(headers, body, entry.upload_allowed):
             raise ProxyDestinationError("UPLOAD_NOT_ALLOWED", "File or payload uploads are blocked for this application.")
 
         ip_host = f"[{entry.pinned_ip}]" if ":" in entry.pinned_ip else entry.pinned_ip
@@ -171,9 +255,13 @@ class StandardWebProxyGateway:
             upstream_url = f"{upstream_url}?{query}"
 
         fwd_headers = {
-            k: v for k, v in headers.items() if k.lower() not in _HOP_BY_HOP_HEADERS and k.lower() != "cookie"
+            k: v
+            for k, v in headers.items()
+            if k.lower() not in _HOP_BY_HOP_HEADERS and not k.lower().startswith("sec-fetch-")
         }
         fwd_headers["Host"] = f"{entry.hostname}:{entry.port}" if entry.port not in (80, 443) else entry.hostname
+        if entry.upstream_cookies:
+            fwd_headers["Cookie"] = "; ".join(f"{k}={v}" for k, v in entry.upstream_cookies.items())
         if injected_headers:
             fwd_headers.update(injected_headers)
 
@@ -198,14 +286,23 @@ class StandardWebProxyGateway:
                 extensions=extensions,
             )
 
+        if len(resp.content) > MAX_RESPONSE_BODY_BYTES:
+            raise ProxyDestinationError("RESPONSE_TOO_LARGE", "Upstream response exceeds maximum proxy limit.")
+
         content_disp = resp.headers.get("content-disposition", "")
         if "attachment" in content_disp.lower() and not entry.download_allowed:
             raise ProxyDestinationError("DOWNLOAD_NOT_ALLOWED", "File downloads are blocked for this application.")
 
+        # Persist upstream cookies strictly inside this session's server-side cookie jar
+        set_cookies = resp.headers.get_list("set-cookie") if hasattr(resp.headers, "get_list") else []
+        if set_cookies:
+            _update_cookie_jar(entry.upstream_cookies, set_cookies)
+
+        proxy_base = f"/api/v1/sessions/web-proxy/{entry.session_id}/http"
         resp_headers: dict[str, str] = {}
         for k, v in resp.headers.items():
             kl = k.lower()
-            if kl in _HOP_BY_HOP_HEADERS or kl in ("set-cookie", "content-security-policy", "x-frame-options"):
+            if kl in _HOP_BY_HOP_HEADERS or kl in ("set-cookie", "content-security-policy", "x-frame-options", "content-encoding"):
                 continue
             if kl == "location":
                 loc = urlsplit(v)
@@ -220,17 +317,25 @@ class StandardWebProxyGateway:
                     rel = loc.path or "/"
                     if loc.query:
                         rel = f"{rel}?{loc.query}"
-                    resp_headers["Location"] = f"/api/v1/sessions/web-proxy/{entry.session_id}/http{rel}"
+                    resp_headers["Location"] = f"{proxy_base}{rel}"
                 else:
-                    rel = "/" + v.lstrip("/")
-                    resp_headers["Location"] = f"/api/v1/sessions/web-proxy/{entry.session_id}/http{rel}"
+                    # Resolve relative redirect paths cleanly against current upstream path
+                    resolved = urljoin(target_path, v)
+                    parsed_rel = urlsplit(resolved)
+                    rel_path = "/" + (parsed_rel.path or "").lstrip("/")
+                    if parsed_rel.query:
+                        rel_path = f"{rel_path}?{parsed_rel.query}"
+                    resp_headers["Location"] = f"{proxy_base}{rel_path}"
                 continue
             resp_headers[k] = v
 
-        # Strict security headers on proxied responses
+        # Route-specific security headers for isolated proxied content
+        allowed_ancestors = " ".join(
+            ["'self'"] + [o.rstrip("/") for o in settings.BACKEND_CORS_ORIGINS if o.startswith(("http://", "https://"))]
+        )
         resp_headers["X-Content-Type-Options"] = "nosniff"
         resp_headers["Referrer-Policy"] = "no-referrer"
-        resp_headers["X-Frame-Options"] = "SAMEORIGIN"
+        resp_headers["Content-Security-Policy"] = f"frame-ancestors {allowed_ancestors}; object-src 'none'; base-uri 'self'"
         resp_headers["Cache-Control"] = "no-store"
 
         return resp.status_code, resp_headers, resp.content

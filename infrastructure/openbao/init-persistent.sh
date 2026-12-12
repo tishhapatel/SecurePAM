@@ -92,7 +92,7 @@ if [ -n "$ROOT_TOKEN" ]; then
     bao audit enable file file_path=/openbao/logs/audit.log >/dev/null 2>&1 || true
   fi
 
-  # Seed initial lab SSH credential ONLY if not already present (preserves rotations across restarts).
+  # Seed initial lab credentials ONLY if not already present (preserves rotations across restarts).
   if ! bao kv get -format=json secret/securepam/assets/ssh-lab >/dev/null 2>&1; then
     bao kv put secret/securepam/assets/ssh-lab \
       username="pamuser" \
@@ -100,8 +100,41 @@ if [ -n "$ROOT_TOKEN" ]; then
       secret_type="PASSWORD" \
       >/dev/null
   fi
+  if ! bao kv get -format=json secret/securepam/assets/lab-web >/dev/null 2>&1; then
+    bao kv put secret/securepam/assets/lab-web \
+      username="opsadmin" \
+      password="LabWebPass2026!" \
+      secret_type="PASSWORD" \
+      >/dev/null
+  fi
 
-  # Renew or issue scoped non-root identities if missing or expired.
+  # Enable AppRole authentication with least-privilege short-lived tokens for reader and writer.
+  if ! bao auth list -format=json 2>/dev/null | grep -q '"approle/"'; then
+    bao auth enable approle >/dev/null
+  fi
+
+  bao write auth/approle/role/securepam-reader \
+    token_policies="securepam-read" \
+    token_no_default_policy=true \
+    token_ttl="1h" \
+    token_max_ttl="4h" \
+    secret_id_ttl="24h" \
+    >/dev/null
+
+  bao write auth/approle/role/securepam-writer \
+    token_policies="securepam-writer" \
+    token_no_default_policy=true \
+    token_ttl="1h" \
+    token_max_ttl="4h" \
+    secret_id_ttl="24h" \
+    >/dev/null
+
+  bao read -field=role_id auth/approle/role/securepam-reader/role-id > /openbao/runtime/reader-role-id
+  bao write -f -field=secret_id auth/approle/role/securepam-reader/secret-id > /openbao/runtime/reader-secret-id
+  bao read -field=role_id auth/approle/role/securepam-writer/role-id > /openbao/runtime/writer-role-id
+  bao write -f -field=secret_id auth/approle/role/securepam-writer/secret-id > /openbao/runtime/writer-secret-id
+
+  # Renew or issue scoped non-root tokens for compatibility alongside AppRole.
   NEED_APP=1
   if [ -s /openbao/runtime/app-token ]; then
     if BAO_TOKEN="$(cat /openbao/runtime/app-token)" bao token lookup >/dev/null 2>&1; then
@@ -113,7 +146,7 @@ if [ -n "$ROOT_TOKEN" ]; then
       -policy=securepam-read \
       -no-default-policy \
       -orphan \
-      -ttl=720h \
+      -ttl=24h \
       -display-name=securepam-backend \
       -field=token \
       > /openbao/runtime/app-token
@@ -130,13 +163,15 @@ if [ -n "$ROOT_TOKEN" ]; then
       -policy=securepam-writer \
       -no-default-policy \
       -orphan \
-      -ttl=720h \
+      -ttl=24h \
       -display-name=securepam-writer \
       -field=token \
       > /openbao/runtime/writer-token
   fi
 
-  chmod 444 /openbao/runtime/app-token /openbao/runtime/writer-token
+  chmod 444 /openbao/runtime/app-token /openbao/runtime/writer-token \
+    /openbao/runtime/reader-role-id /openbao/runtime/reader-secret-id \
+    /openbao/runtime/writer-role-id /openbao/runtime/writer-secret-id
   unset BAO_TOKEN ROOT_TOKEN
 fi
 

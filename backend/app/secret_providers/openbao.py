@@ -1,23 +1,18 @@
 """
-OpenBao (Vault-API-compatible) KV v2 provider.
-
-Talks to the KV v2 HTTP API directly with httpx (already a pinned
-dependency) rather than hvac: hvac is synchronous (requests-based) and
-would block the event loop, and SecurePAM needs exactly two endpoints —
-`GET /v1/<mount>/data/<path>` and `GET /v1/sys/health`.
+OpenBao (Vault-API-compatible) KV v2 provider with AppRole & token lifecycle support.
 
 Hardening choices:
 - The token goes only in the X-Vault-Token header, held as a SecretStr
   until the moment the request is built; it is never part of a URL,
   exception, log line or health result.
-- trust_env=False: no proxy / .netrc / SSL_CERT env picked up implicitly.
-- follow_redirects=False: a redirect can't bounce the token elsewhere.
-- Separate connect and request timeouts; every transport error maps to
-  SecretProviderUnavailableError so callers fail closed.
-- Exceptions are raised `from None` so the httpx cause (which can carry
-  the response) is not chained into tracebacks.
+- Supports AppRole authentication (role_id + secret_id) with short-lived tokens,
+  automatic renewal before expiry, and single-retry re-authentication on 403/expiration.
+- trust_env=False, follow_redirects=False, strict connect & request timeouts.
+- Every transport/auth failure fails closed with value-free messages.
 """
 
+import asyncio
+import hashlib
 import time
 from typing import Optional
 from urllib.parse import quote
@@ -38,6 +33,102 @@ from app.secret_providers.base import (
 from app.secret_providers.paths import validate_secret_path
 
 
+class _OpenBaoTokenManager:
+    """Manages static or AppRole-issued short-lived OpenBao tokens with renewal & re-auth."""
+
+    def __init__(
+        self,
+        *,
+        static_token: SecretStr,
+        role_id: str = "",
+        secret_id: SecretStr = SecretStr(""),
+        approle_mount: str = "approle",
+    ):
+        self._static_token = static_token
+        self._role_id = role_id.strip()
+        self._secret_id = secret_id
+        self._approle_mount = approle_mount.strip("/") or "approle"
+        self._active_token: SecretStr = static_token
+        self._expires_at: float = 0.0
+        self._renewable: bool = False
+        self._lock = asyncio.Lock()
+
+    @property
+    def uses_approle(self) -> bool:
+        return bool(self._role_id and self._secret_id.get_secret_value().strip())
+
+    def current_fingerprint(self) -> str:
+        raw = self._active_token.get_secret_value()
+        if not raw:
+            return "unauth"
+        return hashlib.sha256(raw.encode()).hexdigest()[:8]
+
+    async def get_token(self, client: httpx.AsyncClient, *, force_reauth: bool = False) -> str:
+        if not self.uses_approle:
+            return self._static_token.get_secret_value()
+
+        async with self._lock:
+            now = time.monotonic()
+            cur = self._active_token.get_secret_value()
+            if cur and not force_reauth and now < (self._expires_at - 60):
+                return cur
+
+            # Try renewing before falling back to full AppRole login
+            if cur and not force_reauth and self._renewable and now < self._expires_at:
+                try:
+                    renew = await client.post(
+                        "/v1/auth/token/renew-self",
+                        headers={"X-Vault-Token": cur, "X-Vault-Request": "true"},
+                    )
+                    if renew.status_code == 200:
+                        auth = (renew.json() or {}).get("auth") or {}
+                        ttl = int(auth.get("lease_duration") or 0)
+                        if ttl > 0:
+                            self._expires_at = time.monotonic() + ttl
+                            self._renewable = bool(auth.get("renewable", False))
+                            return cur
+                except (httpx.HTTPError, ValueError):
+                    pass
+
+            # Full AppRole login
+            try:
+                resp = await client.post(
+                    f"/v1/auth/{quote(self._approle_mount)}/login",
+                    json={
+                        "role_id": self._role_id,
+                        "secret_id": self._secret_id.get_secret_value(),
+                    },
+                    headers={"X-Vault-Request": "true"},
+                )
+            except httpx.TimeoutException:
+                raise SecretProviderUnavailableError("OpenBao AppRole authentication timed out") from None
+            except httpx.HTTPError:
+                raise SecretProviderUnavailableError("OpenBao AppRole authentication unreachable") from None
+
+            if resp.status_code in (400, 401, 403):
+                raise SecretAccessDeniedError(f"OpenBao AppRole login denied (HTTP {resp.status_code})")
+            if resp.status_code >= 500:
+                raise SecretProviderUnavailableError(f"OpenBao unavailable during AppRole login (HTTP {resp.status_code})")
+            if resp.status_code != 200:
+                raise SecretProviderError(f"Unexpected OpenBao AppRole response (HTTP {resp.status_code})")
+
+            try:
+                auth = (resp.json() or {}).get("auth") or {}
+                client_token = auth.get("client_token")
+                ttl = int(auth.get("lease_duration") or 3600)
+            except (ValueError, TypeError):
+                client_token = None
+                ttl = 0
+
+            if not isinstance(client_token, str) or not client_token.strip():
+                raise SecretProviderError("OpenBao AppRole login returned no client token")
+
+            self._active_token = SecretStr(client_token)
+            self._expires_at = time.monotonic() + max(ttl, 60)
+            self._renewable = bool(auth.get("renewable", False))
+            return client_token
+
+
 class OpenBaoSecretProvider(SecretProvider):
     name = "openbao"
 
@@ -51,7 +142,10 @@ class OpenBaoSecretProvider(SecretProvider):
         connect_timeout: float,
         request_timeout: float,
         ca_cert: Optional[str] = None,
-        transport: Optional[httpx.AsyncBaseTransport] = None,  # tests inject httpx.MockTransport
+        transport: Optional[httpx.AsyncBaseTransport] = None,
+        role_id: str = "",
+        secret_id: SecretStr = SecretStr(""),
+        approle_mount: str = "approle",
     ):
         self._addr = addr.rstrip("/")
         self._token = token
@@ -60,6 +154,12 @@ class OpenBaoSecretProvider(SecretProvider):
         self._timeout = httpx.Timeout(request_timeout, connect=connect_timeout)
         self._verify = ca_cert or True
         self._transport = transport
+        self._token_mgr = _OpenBaoTokenManager(
+            static_token=token,
+            role_id=role_id,
+            secret_id=secret_id,
+            approle_mount=approle_mount,
+        )
 
     def __repr__(self) -> str:
         return f"<OpenBaoSecretProvider addr={self._addr} mount={self._mount}>"
@@ -78,17 +178,23 @@ class OpenBaoSecretProvider(SecretProvider):
         validate_secret_path(path, self._prefix)
         url = f"/v1/{quote(self._mount)}/data/{quote(path)}"
         params = {"version": str(version)} if version is not None else None
-        headers = {"X-Vault-Token": self._token.get_secret_value(), "X-Vault-Request": "true"}
 
-        try:
-            async with self._client() as client:
-                response = await client.get(url, params=params, headers=headers)
-        except httpx.TimeoutException:
-            raise SecretProviderUnavailableError("OpenBao request timed out") from None
-        except httpx.HTTPError:
-            raise SecretProviderUnavailableError("OpenBao is unreachable") from None
-        finally:
-            del headers
+        async with self._client() as client:
+            for attempt in (0, 1):
+                tok = await self._token_mgr.get_token(client, force_reauth=(attempt == 1))
+                headers = {"X-Vault-Token": tok, "X-Vault-Request": "true"}
+                try:
+                    response = await client.get(url, params=params, headers=headers)
+                except httpx.TimeoutException:
+                    raise SecretProviderUnavailableError("OpenBao request timed out") from None
+                except httpx.HTTPError:
+                    raise SecretProviderUnavailableError("OpenBao is unreachable") from None
+                finally:
+                    del headers
+
+                if response.status_code in (401, 403) and attempt == 0 and self._token_mgr.uses_approle:
+                    continue
+                break
 
         status = response.status_code
         if status == 200:
@@ -116,7 +222,6 @@ class OpenBaoSecretProvider(SecretProvider):
         if not isinstance(metadata, dict):
             raise MalformedSecretError("OpenBao response metadata is malformed")
 
-        # A soft-deleted or destroyed version comes back with data=null.
         if metadata.get("destroyed") or metadata.get("deletion_time") or data is None:
             raise SecretNotFoundError(f"Secret at reference {path} is deleted or destroyed")
         if not isinstance(data, dict):
@@ -126,13 +231,9 @@ class OpenBaoSecretProvider(SecretProvider):
         return SecretRecord(data=data, version=version if isinstance(version, int) else None)
 
     def _token_fingerprint(self) -> str:
-        """First 8 hex chars of SHA-256(token): lets an operator confirm WHICH token this process holds
-        (compare with the fingerprint of the token they minted) without ever revealing it."""
-        import hashlib
-        return hashlib.sha256(self._token.get_secret_value().encode()).hexdigest()[:8]
+        return self._token_mgr.current_fingerprint()
 
     async def health(self) -> ProviderHealth:
-        # sys/health is unauthenticated — no token is sent for this check.
         start = time.monotonic()
         try:
             async with self._client() as client:
@@ -141,10 +242,14 @@ class OpenBaoSecretProvider(SecretProvider):
             return ProviderHealth(self.name, False, "OpenBao unreachable")
         latency = round((time.monotonic() - start) * 1000, 2)
 
+        auth_mode = "AppRole" if self._token_mgr.uses_approle else "scoped-token"
         if response.status_code == 200:
-            return ProviderHealth(self.name, True,
-                                  f"OpenBao reachable, unsealed, active (app token fingerprint {self._token_fingerprint()})",
-                                  latency)
+            return ProviderHealth(
+                self.name,
+                True,
+                f"OpenBao reachable, unsealed, active ({auth_mode}, fingerprint {self._token_fingerprint()})",
+                latency,
+            )
         detail = {
             429: "OpenBao node is a standby",
             501: "OpenBao is not initialized",

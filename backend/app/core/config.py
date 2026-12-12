@@ -79,6 +79,7 @@ class Settings(BaseSettings):
     # The secret belongs in protected local/runtime configuration, never in Git.
     KEYCLOAK_AUDIT_CLIENT_ID: str = "securepam-audit-reader"
     KEYCLOAK_AUDIT_CLIENT_SECRET: SecretStr = SecretStr("")
+    KEYCLOAK_WEBHOOK_SECRET: SecretStr = SecretStr("")
     # Off unless configured: the loop needs the audit-reader secret (the package's intended value is true).
     KEYCLOAK_MFA_SYNC_ENABLED: bool = False
     KEYCLOAK_MFA_SYNC_INTERVAL_SECONDS: int = 60
@@ -105,16 +106,23 @@ class Settings(BaseSettings):
     # registered paths only, no read). Used only by the admin credential-provisioning endpoints;
     # empty = provisioning disabled (fails closed). Never the reader token, never sent to a browser.
     OPENBAO_WRITER_TOKEN: SecretStr = SecretStr("")
+    # AppRole credentials (preferred over long-lived static tokens): short-lived tokens are
+    # acquired via POST /v1/auth/approle/login, automatically renewed, and re-authenticated on expiry.
+    OPENBAO_APPROLE_ROLE_ID: str = ""
+    OPENBAO_APPROLE_SECRET_ID: SecretStr = SecretStr("")
+    OPENBAO_WRITER_ROLE_ID: str = ""
+    OPENBAO_WRITER_SECRET_ID: SecretStr = SecretStr("")
+    OPENBAO_APPROLE_MOUNT: str = "approle"
     # Where administrators open the OpenBao web UI (private address: SSM port-forward / VPN).
     # Shown as a link only; no token is ever attached.
     OPENBAO_UI_URL: str = ""
     # Secret names an ASSET may be provisioned/bound to through the integrated workflow
     # (<prefix>/assets/<name>); must match the exact paths in the reader and writer policies.
-    ASSET_CREDENTIAL_SECRET_NAMES: list[str] = ["win11-lab", "kali", "ssh-lab"]
+    ASSET_CREDENTIAL_SECRET_NAMES: list[str] = ["win11-lab", "kali", "ssh-lab", "lab-desktop"]
     # Secret names an APPLICATION may be bound to (<prefix>/assets/<name>). Server-side allowlist:
     # the admin API refuses any other name, and each name binds to at most one application. Must
     # match the exact paths in infrastructure/openbao/aws/policies/*.hcl.
-    APPLICATION_CREDENTIAL_SECRET_NAMES: list[str] = ["wazuh-dashboard"]
+    APPLICATION_CREDENTIAL_SECRET_NAMES: list[str] = ["wazuh-dashboard", "lab-web"]
 
     # --- Vault (legacy, superseded by SECRET_PROVIDER / OPENBAO_*) ---
     VAULT_URL: str = "http://vault:8200"
@@ -176,6 +184,13 @@ class Settings(BaseSettings):
     WEB_PROXY_ENABLED: bool = True
     WEB_PROXY_CONNECT_TIMEOUT_SECONDS: float = 5.0
     WEB_PROXY_READ_TIMEOUT_SECONDS: float = 30.0
+    # Dedicated isolated origin for proxied web apps (e.g. https://proxy.securepam.test)
+    WEB_PROXY_PUBLIC_ORIGIN: str = ""
+    WEB_PROXY_COOKIE_SECURE: bool = False
+
+    # --- Trusted Reverse Proxy / Client IP ---
+    # Only honor X-Forwarded-For / X-Real-IP when the immediate peer is in this list/CIDR.
+    TRUSTED_PROXY_IPS: List[str] = ["127.0.0.1", "::1", "172.16.0.0/12", "10.0.0.0/8", "192.168.0.0/16"]
 
     # --- SIEM event sink ---
     # Structured, secret-free JSON lines for every audit event, for a Wazuh agent's <localfile>
@@ -261,6 +276,7 @@ class Settings(BaseSettings):
     # Manager at boot) instead of environment variables: <NAME>_FILE points at a file readable only
     # by its owner. An explicit environment value wins; a world/group-readable file is refused.
     KEYCLOAK_AUDIT_CLIENT_SECRET_FILE: str = ""
+    KEYCLOAK_WEBHOOK_SECRET_FILE: str = ""
     OPENBAO_TOKEN_FILE: str = ""
     OPENBAO_WRITER_TOKEN_FILE: str = ""
 
@@ -268,7 +284,7 @@ class Settings(BaseSettings):
     def load_secret_files(self) -> "Settings":
         import os
         import stat
-        for name in ("KEYCLOAK_AUDIT_CLIENT_SECRET", "OPENBAO_TOKEN", "OPENBAO_WRITER_TOKEN"):
+        for name in ("KEYCLOAK_AUDIT_CLIENT_SECRET", "KEYCLOAK_WEBHOOK_SECRET", "OPENBAO_TOKEN", "OPENBAO_WRITER_TOKEN"):
             path = getattr(self, f"{name}_FILE")
             if not path or getattr(self, name).get_secret_value():
                 continue
@@ -319,9 +335,10 @@ class Settings(BaseSettings):
                 errors.append("SECRET_PROVIDER=mock is not allowed when ENVIRONMENT=production")
         else:
             token = self.OPENBAO_TOKEN.get_secret_value()
-            if not token.strip():
-                errors.append("OPENBAO_TOKEN is required when SECRET_PROVIDER=openbao")
-            elif not token.isprintable() or any(c.isspace() for c in token):
+            has_approle = bool(self.OPENBAO_APPROLE_ROLE_ID.strip() and self.OPENBAO_APPROLE_SECRET_ID.get_secret_value().strip())
+            if not token.strip() and not has_approle:
+                errors.append("OPENBAO_TOKEN or AppRole (OPENBAO_APPROLE_ROLE_ID + OPENBAO_APPROLE_SECRET_ID) is required when SECRET_PROVIDER=openbao")
+            elif token and (not token.isprintable() or any(c.isspace() for c in token)):
                 errors.append("OPENBAO_TOKEN contains whitespace or non-printable characters")
 
             if not self.OPENBAO_ADDR.strip():
@@ -354,10 +371,11 @@ class Settings(BaseSettings):
                 errors.append("OPENBAO_*_TIMEOUT_SECONDS must be positive")
 
         writer = self.OPENBAO_WRITER_TOKEN.get_secret_value()
-        if writer:
+        has_writer_approle = bool(self.OPENBAO_WRITER_ROLE_ID.strip() and self.OPENBAO_WRITER_SECRET_ID.get_secret_value().strip())
+        if writer or has_writer_approle:
             if self.SECRET_PROVIDER != "openbao":
                 errors.append("OPENBAO_WRITER_TOKEN requires SECRET_PROVIDER=openbao")
-            elif writer == self.OPENBAO_TOKEN.get_secret_value():
+            elif writer and writer == self.OPENBAO_TOKEN.get_secret_value():
                 errors.append("OPENBAO_WRITER_TOKEN must be a separate identity from OPENBAO_TOKEN")
         if self.OPENBAO_UI_URL and not re.match(r"^https://[A-Za-z0-9.\-]+(:\d{1,5})?(/[A-Za-z0-9._~/-]*)?$", self.OPENBAO_UI_URL):
             errors.append("OPENBAO_UI_URL must be a plain https:// URL without credentials or query")

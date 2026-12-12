@@ -1,0 +1,156 @@
+# =============================================================================
+# SecurePAM Secured Deployment Overlay (docker-compose.prod.yml)
+# =============================================================================
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.keycloak.yml -f docker-compose.prod.yml --profile full up -d --build
+# With Wazuh SIEM:
+#   docker compose -f docker-compose.yml -f docker-compose.keycloak.yml -f infrastructure/wazuh/docker-compose.wazuh.yml -f docker-compose.prod.yml --profile full up -d --build
+#
+# Hardening enforced by this overlay:
+#   - ENVIRONMENT=production, DEV_MODE=false, DEBUG=false
+#   - Built application images only (removes dev source bind mounts and --reload)
+#   - Production Keycloak startup behind NGINX TLS (auth.securepam.test)
+#   - Dedicated isolated proxy origin (proxy.securepam.test) with Secure HttpOnly cookies
+#   - Internal-only PostgreSQL, Redis, OpenBao, guacd, browser-isolation, Prometheus, Grafana
+#   - Only NGINX (:80 redirect + :443 HTTPS) exposed on host interface
+# =============================================================================
+
+services:
+  postgres:
+    restart: unless-stopped
+    ports: !reset []
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./infrastructure/postgres/init-audit-roles.sql:/docker-entrypoint-initdb.d/99-audit-roles.sql:ro
+    mem_limit: 512m
+
+  keycloak-postgres:
+    restart: unless-stopped
+    mem_limit: 256m
+
+  redis:
+    restart: unless-stopped
+    ports: !reset []
+    mem_limit: 256m
+
+  backend:
+    restart: unless-stopped
+    ports: !reset []
+    environment:
+      ENVIRONMENT: production
+      DEV_MODE: "false"
+      DEBUG: "false"
+      KEYCLOAK_ENFORCE_STEP_UP_MFA: "true"
+      KEYCLOAK_MFA_SYNC_ENABLED: "true"
+      KEYCLOAK_USER_SYNC_ENABLED: "true"
+      WEB_PROXY_ENABLED: "true"
+      WEB_PROXY_PUBLIC_ORIGIN: ${WEB_PROXY_PUBLIC_ORIGIN:-https://proxy.securepam.test}
+      WEB_PROXY_COOKIE_SECURE: "true"
+      RDP_GATEWAY_ENABLED: "true"
+      BROWSER_ISOLATION_ENABLED: "true"
+      PROMETHEUS_ENABLED: "true"
+    volumes: !override
+      - recording_data:/data/recordings
+      - siem_logs:/data/logs
+      - openbao_runtime:/run/openbao:ro
+      - ssh_known_hosts:/data/ssh:ro
+      - ./infrastructure/browser-isolation/.isolation_token:/run/secrets/isolation_token:ro
+    command:
+      - sh
+      - -c
+      - |
+        if getent hosts openbao >/dev/null 2>&1; then
+          i=0
+          while [ ! -s /run/openbao/reader-role-id ] && [ ! -s /run/openbao/app-token ] && [ "$$i" -lt 45 ]; do
+            i=$$((i + 1))
+            sleep 1
+          done
+        fi
+        if [ -s /run/openbao/reader-role-id ] && [ -s /run/openbao/reader-secret-id ]; then
+          export OPENBAO_APPROLE_ROLE_ID="$$(cat /run/openbao/reader-role-id)"
+          export OPENBAO_APPROLE_SECRET_ID="$$(cat /run/openbao/reader-secret-id)"
+          export SECRET_PROVIDER=openbao
+          export OPENBAO_ADDR=${OPENBAO_ADDR:-http://openbao:8200}
+        elif [ -s /run/openbao/app-token ]; then
+          export OPENBAO_TOKEN="$$(cat /run/openbao/app-token)"
+          export SECRET_PROVIDER=openbao
+          export OPENBAO_ADDR=${OPENBAO_ADDR:-http://openbao:8200}
+        fi
+        if [ -s /run/openbao/writer-role-id ] && [ -s /run/openbao/writer-secret-id ]; then
+          export OPENBAO_WRITER_ROLE_ID="$$(cat /run/openbao/writer-role-id)"
+          export OPENBAO_WRITER_SECRET_ID="$$(cat /run/openbao/writer-secret-id)"
+        elif [ -s /run/openbao/writer-token ]; then
+          export OPENBAO_WRITER_TOKEN="$$(cat /run/openbao/writer-token)"
+        fi
+        alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 2
+    mem_limit: 768m
+
+  frontend:
+    restart: unless-stopped
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.prod
+      args:
+        VITE_API_URL: ""
+        VITE_APP_NAME: "SecurePAM"
+    ports: !reset []
+    volumes: !reset []
+    mem_limit: 128m
+
+  keycloak:
+    restart: unless-stopped
+    ports: !reset []
+    environment:
+      KC_HOSTNAME: ${KEYCLOAK_PUBLIC_HOSTNAME:-auth.securepam.test}
+      KC_PROXY_HEADERS: xforwarded
+      KC_HTTP_ENABLED: "true"
+      KC_HOSTNAME_STRICT: "true"
+    command: ["start", "--import-realm"]
+    mem_limit: 1g
+
+  openbao:
+    restart: unless-stopped
+    ports: !reset []
+    mem_limit: 256m
+
+  guacd:
+    restart: unless-stopped
+    mem_limit: 512m
+
+  guacamole:
+    restart: unless-stopped
+    ports: !reset []
+    mem_limit: 512m
+
+  browser-isolation:
+    restart: unless-stopped
+    ports: !reset []
+
+  prometheus:
+    restart: unless-stopped
+    ports: !reset []
+    mem_limit: 512m
+
+  grafana:
+    restart: unless-stopped
+    ports: !reset []
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD in .env}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+    mem_limit: 256m
+
+  nginx:
+    restart: unless-stopped
+    ports: !override
+      - "${NGINX_HTTP_PORT:-80}:80"
+      - "${NGINX_HTTPS_PORT:-443}:443"
+    volumes: !override
+      - ./infrastructure/nginx/nginx.prod.conf:/etc/nginx/nginx.conf:ro
+      - ./infrastructure/nginx/certs:/etc/nginx/certs:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:80/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    mem_limit: 128m

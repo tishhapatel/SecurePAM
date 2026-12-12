@@ -1,0 +1,22 @@
+# Production multi-stage frontend build for SecurePAM (no Vite dev server, no host bind mounts)
+FROM node:20-alpine AS builder
+WORKDIR /app
+
+COPY package.json package-lock.json* ./
+RUN npm ci
+
+COPY . .
+ARG VITE_API_URL=""
+ARG VITE_APP_NAME="SecurePAM"
+ENV VITE_API_URL=$VITE_API_URL
+ENV VITE_APP_NAME=$VITE_APP_NAME
+RUN npm run build
+
+FROM nginx:1.27-alpine
+RUN rm -f /etc/nginx/conf.d/default.conf
+COPY --from=builder /app/dist /usr/share/nginx/html
+RUN printf 'server {\n  listen 3000;\n  server_name _;\n  root /usr/share/nginx/html;\n  index index.html;\n  location / {\n    try_files $uri $uri/ /index.html;\n  }\n}\n' > /etc/nginx/conf.d/spa.conf
+
+EXPOSE 3000
+HEALTHCHECK --interval=10s --timeout=3s --retries=6 CMD wget -q --spider http://127.0.0.1:3000/ || exit 1
+CMD ["nginx", "-g", "daemon off;"]

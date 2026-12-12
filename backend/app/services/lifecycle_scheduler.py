@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Dict, Optional
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.audit import write_audit_log
@@ -19,6 +19,18 @@ from app.models.jit_grant import JITGrant
 from app.models.recording import Recording
 from app.models.session import Session, SessionEvent
 from app.services.jit_service import JITService, LIVE_SESSION_STATUSES
+
+_SCHEDULER_LEADER_LOCK_KEY = 732873799
+
+
+async def try_acquire_scheduler_leader(db: AsyncSession) -> bool:
+    """Transaction-scoped PostgreSQL advisory leader lock so multi-worker deployments
+    never double-execute lifecycle reconciliation or scheduled credential rotation."""
+    bind = db.get_bind()
+    if bind is None or bind.dialect.name != "postgresql":
+        return True
+    res = await db.execute(text(f"SELECT pg_try_advisory_xact_lock({_SCHEDULER_LEADER_LOCK_KEY})"))
+    return bool(res.scalar())
 
 
 async def reconcile_expired_grants(db: AsyncSession, *, now: Optional[datetime] = None) -> Dict[str, int]:

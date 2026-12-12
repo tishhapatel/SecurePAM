@@ -84,6 +84,8 @@ services:
       - SECUREPAM_KNOWN_HOSTS_PATH=/data/ssh/known_hosts
       - BROWSER_ISOLATION_URL=http://browser-isolation:6090
       - BROWSER_ISOLATION_VNC_HOST=browser-isolation
+      - GUACD_RECORDING_PATH=/data/recordings/rdp
+      - RDP_RECORDING_PATH=/data/recordings/rdp
       - PROMETHEUS_URL=${PROMETHEUS_URL:-http://prometheus:9090}
       - GRAFANA_URL=${GRAFANA_URL:-http://grafana:3000}
       - WAZUH_INDEXER_URL=${WAZUH_INDEXER_URL:-}
@@ -109,12 +111,20 @@ services:
             sleep 1
           done
         fi
-        if [ -s /run/openbao/app-token ]; then
+        if [ -s /run/openbao/reader-role-id ] && [ -s /run/openbao/reader-secret-id ]; then
+          export OPENBAO_APPROLE_ROLE_ID="$$(cat /run/openbao/reader-role-id)"
+          export OPENBAO_APPROLE_SECRET_ID="$$(cat /run/openbao/reader-secret-id)"
+          export SECRET_PROVIDER=openbao
+          export OPENBAO_ADDR=http://openbao:8200
+        elif [ -s /run/openbao/app-token ]; then
           export OPENBAO_TOKEN="$$(cat /run/openbao/app-token)"
           export SECRET_PROVIDER=openbao
           export OPENBAO_ADDR=http://openbao:8200
         fi
-        if [ -s /run/openbao/writer-token ]; then
+        if [ -s /run/openbao/writer-role-id ] && [ -s /run/openbao/writer-secret-id ]; then
+          export OPENBAO_WRITER_ROLE_ID="$$(cat /run/openbao/writer-role-id)"
+          export OPENBAO_WRITER_SECRET_ID="$$(cat /run/openbao/writer-secret-id)"
+        elif [ -s /run/openbao/writer-token ]; then
           export OPENBAO_WRITER_TOKEN="$$(cat /run/openbao/writer-token)"
         fi
         alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
@@ -191,6 +201,8 @@ services:
     image: guacamole/guacd:1.5.5
     container_name: securepam-guacd
     profiles: ["lab", "remote-access", "full"]
+    volumes:
+      - recording_data:/data/recordings
     healthcheck:
       test: ["CMD-SHELL", "nc -z 127.0.0.1 4822 || exit 1"]
       interval: 10s
@@ -329,6 +341,11 @@ services:
     networks:
       ssh-lab-net:
         ipv4_address: 172.29.0.10
+        aliases:
+          - ssh-target.internal
+      securepam-net:
+        aliases:
+          - ssh-target.internal
 
   # ---------------------------------------------------------------------------
   # Browser Isolation (Phase 7 — shared recording volume for MP4 capture)

@@ -5,7 +5,7 @@ Only used when DEV_MODE=true. Production/lab deployments use
 OIDCTokenValidator (Keycloak) instead — see app/auth/oidc_provider.py.
 """
 
-from jose import JWTError
+from jwt import PyJWTError as JWTError
 
 from app.auth.base import InvalidTokenError, TokenIdentity, TokenValidator
 from app.core.security import decode_dev_token

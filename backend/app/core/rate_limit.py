@@ -54,6 +54,13 @@ class RedisRateLimiter:
 
 
 def client_identifier(request: Request) -> str:
-    """Identify the direct client without trusting forwarded headers."""
-    address = request.client.host if request.client else "unknown"
-    return hashlib.sha256(address.encode("utf-8")).hexdigest()[:24]
+    """Identify clients behind trusted proxies without allowing untrusted header spoofing,
+    and separate buckets per authenticated bearer token + client IP."""
+    from app.core.audit import client_ip
+
+    address = client_ip(request) or "unknown"
+    auth = request.headers.get("authorization", "")
+    token_part = ""
+    if auth.lower().startswith("bearer "):
+        token_part = ":" + hashlib.sha256(auth[7:].strip().encode("utf-8")).hexdigest()[:16]
+    return hashlib.sha256(f"{address}{token_part}".encode("utf-8")).hexdigest()[:24]

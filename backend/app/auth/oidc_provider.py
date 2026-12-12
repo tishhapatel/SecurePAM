@@ -1,17 +1,19 @@
-
 """
-OIDCTokenValidator — validates Keycloak-issued OIDC access tokens.
+OIDCTokenValidator — validates Keycloak-issued OIDC access tokens using PyJWT + cryptography.
 
 Authentication only: SecurePAM's local database remains the source of truth
 for authorization and role/permission decisions.
 """
 
+import json
 import threading
 import time
 from typing import Any
 
 import httpx
-from jose import JWTError, jwt
+import jwt
+from jwt import PyJWTError
+from jwt.algorithms import RSAAlgorithm
 
 from app.auth.base import InvalidTokenError, TokenIdentity, TokenValidator
 from app.core.config import settings
@@ -67,7 +69,7 @@ class OIDCTokenValidator(TokenValidator):
         """Verify a bearer token and extract its identity claims."""
         try:
             header = jwt.get_unverified_header(token)
-        except JWTError as exc:
+        except PyJWTError as exc:
             raise InvalidTokenError("Malformed JWT header") from exc
 
         # Never accept an algorithm selected by an untrusted token.
@@ -115,9 +117,10 @@ class OIDCTokenValidator(TokenValidator):
             raise InvalidTokenError("No trusted signing key matches this token")
 
         try:
+            public_key = RSAAlgorithm.from_jwk(json.dumps(signing_key))
             claims = jwt.decode(
                 token,
-                signing_key,
+                public_key,
                 algorithms=["RS256"],
                 audience=settings.KEYCLOAK_CLIENT_ID,
                 issuer=settings.KEYCLOAK_ISSUER_URL,
@@ -127,20 +130,15 @@ class OIDCTokenValidator(TokenValidator):
                     "verify_iss": True,
                     "verify_exp": True,
                     "verify_nbf": True,
-                    "require_sub": True,
+                    "require": ["sub", "exp"],
                 },
             )
-        except JWTError as exc:
+        except (PyJWTError, ValueError, TypeError) as exc:
             raise InvalidTokenError("OIDC token validation failed") from exc
 
         subject = claims.get("sub")
         if not isinstance(subject, str) or not subject:
             raise InvalidTokenError("Token is missing a valid subject")
-
-        # Require exp explicitly; verification alone doesn't require every
-        # JWT implementation to reject a token that omits this claim.
-        if "exp" not in claims:
-            raise InvalidTokenError("Token is missing its expiration claim")
 
         realm_access = claims.get("realm_access")
         roles = realm_access.get("roles", []) if isinstance(realm_access, dict) else []

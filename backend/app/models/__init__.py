@@ -22,6 +22,8 @@ from app.models.notification import Notification
 from app.models.app_setting import AppSetting
 from app.models.risk_finding import RiskFinding
 from app.models.asset_activity import AssetActivity
+from app.models.credential_lease import CredentialLease
+from app.models.break_glass import BreakGlassRequest
 
 __all__ = [
     "RiskFinding",
@@ -46,4 +48,6 @@ __all__ = [
     "VaultRef",
     "Notification",
     "AppSetting",
+    "CredentialLease",
+    "BreakGlassRequest",
 ]

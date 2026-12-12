@@ -1,5 +1,6 @@
 import { Fragment, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { Download, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { auditApi } from '@/api';
 import { getApiErrorMessage } from '@/api/errors';
 import { ErrorBanner, EmptyState, Skeleton } from '@/components/Feedback';
@@ -38,13 +39,52 @@ export default function AuditLogs() {
       }),
   });
 
+  const integrity = useQuery({
+    queryKey: ['audit-integrity'],
+    queryFn: auditApi.verifyIntegrity,
+  });
+
+  const handleExportCsv = async () => {
+    const blob = await auditApi.exportCsv({
+      ...(severity && { severity }),
+      ...(action.trim() && { action: action.trim() }),
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'securepam-audit-export.csv';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-xl font-bold text-gray-100">Audit Logs</h1>
-        <p className="mt-0.5 text-sm text-gray-500">
-          Structured security events, newest first. Secrets are never written to the audit trail.
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h1 className="text-xl font-bold text-gray-100">Audit Logs</h1>
+          <p className="mt-0.5 text-sm text-gray-500">
+            Hash-chained security events, newest first. Secrets are never written to the audit trail.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          {integrity.data && (
+            <span
+              className={integrity.data.valid ? 'badge-success inline-flex items-center gap-1.5' : 'badge-danger inline-flex items-center gap-1.5'}
+              title={`Checked ${integrity.data.checked_count} chained events · head ${integrity.data.head_hash?.slice(0, 12) ?? 'none'}`}
+            >
+              {integrity.data.valid ? <ShieldCheck size={13} /> : <ShieldAlert size={13} />}
+              {integrity.data.valid
+                ? `Chain intact (${integrity.data.checked_count})`
+                : `Integrity issue (${integrity.data.issues.length})`}
+            </span>
+          )}
+          <button type="button" className="btn-secondary text-xs" onClick={() => void integrity.refetch()}>
+            Verify Chain
+          </button>
+          <button type="button" className="btn-secondary text-xs inline-flex items-center gap-1.5" onClick={() => void handleExportCsv()}>
+            <Download size={13} /> Export CSV
+          </button>
+        </div>
       </div>
 
       <div className="flex gap-3">

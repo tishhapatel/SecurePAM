@@ -49,13 +49,27 @@ class JITService:
         if duration_minutes <= 0:
             raise ValueError("JIT duration must be greater than zero.")
 
-        result = await db.execute(
-            select(AccessRequest).where(AccessRequest.id == request_id)
-        )
+        bind = db.get_bind()
+        req_stmt = select(AccessRequest).where(AccessRequest.id == request_id)
+        if bind is not None and bind.dialect.name == "postgresql":
+            req_stmt = req_stmt.with_for_update()
+        result = await db.execute(req_stmt)
         access_request = result.scalar_one_or_none()
 
         if access_request is None:
             raise ValueError("Cannot grant JIT access without an existing request.")
+
+        # Prevent duplicate active JIT grants for the same request (also backed by partial unique index).
+        existing_active = (
+            await db.execute(
+                select(JITGrant.id).where(
+                    JITGrant.request_id == request_id,
+                    JITGrant.status == "ACTIVE",
+                )
+            )
+        ).first()
+        if existing_active is not None:
+            raise ValueError("An active JIT grant already exists for this access request.")
 
         if (
             access_request.user_id != user_id

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ExternalLink, Globe, ShieldCheck } from 'lucide-react';
 import SessionWatermark from '@/components/SessionWatermark';
 
@@ -8,6 +8,8 @@ interface Props {
   sessionId: string;
   sessionNumber: string;
   ticket: string;
+  bootstrapTicket?: string;
+  bootstrapUrl?: string;
   proxyUrl: string;
   username: string;
   applicationName?: string;
@@ -16,13 +18,17 @@ interface Props {
 
 /**
  * Standard Web Access Gateway client (STANDARD_PROXY).
- * Connects over WebSocket with a one-time ticket for live JIT session keepalive, and loads the
- * server-pinned HTTP(S) proxy route strictly by session_id (never an arbitrary ?url=).
+ *
+ * Uses a short-lived, single-use bootstrap ticket redeemed via a secure hidden POST form
+ * (never placing JWTs or tickets in URLs) to establish a path-scoped HttpOnly cookie on the
+ * dedicated proxy origin, plus a WebSocket keepalive that enforces live JIT expiry.
  */
 export default function StandardWebClient({
   sessionId,
   sessionNumber,
   ticket,
+  bootstrapTicket,
+  bootstrapUrl,
   proxyUrl,
   username,
   applicationName,
@@ -30,6 +36,9 @@ export default function StandardWebClient({
 }: Props) {
   const [state, setState] = useState<StandardWebClientState>('connecting');
   const [message, setMessage] = useState('Establishing standard web proxy session…');
+  const [bootstrapped, setBootstrapped] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
+  const iframeName = `sp-proxy-frame-${sessionId}`;
 
   useEffect(() => {
     const report = (next: StandardWebClientState, text: string) => {
@@ -60,7 +69,17 @@ export default function StandardWebClient({
   }, []);
 
   const apiOrigin = import.meta.env.VITE_API_URL || '';
-  const resolvedProxyUrl = `${apiOrigin}${proxyUrl}`;
+  const resolvedProxyUrl = proxyUrl.startsWith('http') ? proxyUrl : `${apiOrigin}${proxyUrl}`;
+  const resolvedBootstrapUrl = bootstrapUrl
+    ? (bootstrapUrl.startsWith('http') ? bootstrapUrl : `${apiOrigin}${bootstrapUrl}`)
+    : '';
+
+  useEffect(() => {
+    if (state === 'connected' && !bootstrapped && bootstrapTicket && resolvedBootstrapUrl && formRef.current) {
+      formRef.current.submit();
+      setBootstrapped(true);
+    }
+  }, [state, bootstrapped, bootstrapTicket, resolvedBootstrapUrl]);
 
   return (
     <div className="space-y-2">
@@ -81,11 +100,24 @@ export default function StandardWebClient({
         )}
       </div>
 
+      {bootstrapTicket && resolvedBootstrapUrl && (
+        <form
+          ref={formRef}
+          method="post"
+          action={resolvedBootstrapUrl}
+          target={iframeName}
+          className="hidden"
+        >
+          <input type="hidden" name="ticket" value={bootstrapTicket} />
+        </form>
+      )}
+
       <div className="relative h-[600px] overflow-hidden rounded-lg border border-navy-700 bg-[#020617]" data-testid="standard-proxy-stage">
         {state === 'connected' ? (
           <iframe
+            name={iframeName}
             title={`Proxied session ${sessionNumber}`}
-            src={resolvedProxyUrl}
+            src={bootstrapTicket && resolvedBootstrapUrl ? 'about:blank' : resolvedProxyUrl}
             className="h-full w-full bg-white"
             sandbox="allow-forms allow-scripts allow-same-origin"
           />
@@ -98,7 +130,7 @@ export default function StandardWebClient({
       </div>
 
       <p className="inline-flex items-center gap-1.5 text-xs text-gray-500">
-        <ShieldCheck size={13} /> Requests route strictly through SecurePAM&apos;s IP-pinned gateway and are logged per request.
+        <ShieldCheck size={13} /> Requests route through SecurePAM&apos;s IP-pinned gateway with isolated per-session cookies and live JIT enforcement.
       </p>
     </div>
   );

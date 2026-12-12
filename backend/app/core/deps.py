@@ -156,6 +156,20 @@ def get_current_active_user(
     return current_user
 
 
+def get_token_identity(
+    request: Request,
+    _: User = Depends(get_current_active_user),
+) -> TokenIdentity:
+    """Return the validated TokenIdentity attached to the current request."""
+    identity: Optional[TokenIdentity] = getattr(request.state, "token_identity", None)
+    if identity is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication token identity unavailable",
+        )
+    return identity
+
+
 class RoleChecker:
     """
     Dependency that checks if the current user has the required role(s).

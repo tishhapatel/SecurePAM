@@ -5,7 +5,7 @@ import time
 from unittest.mock import Mock, patch
 import httpx
 import pytest
-from jose import jwt
+import jwt
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives import serialization
 

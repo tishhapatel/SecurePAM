@@ -41,6 +41,7 @@ from app.models.user import User
 from app.policies import PolicyDecision, PolicyEvaluator
 from app.risk import RiskConfiguration, RiskContext, RiskResult, evaluate_risk, load_risk_configuration
 from app.services.jit_service import JITService
+from app.services.notification_service import notify_role_holders, notify_user
 
 # How long a request sits in the approval queue before it lapses on its
 # own if nobody acts on it. Project-specific constant, not derived from
@@ -268,6 +269,17 @@ class AccessDecisionService:
                 db, actor=requester, action="APPROVAL_REQUESTED", result="SUCCESS", severity="MEDIUM",
                 metadata={"reasons": decision_reasons}, **audit_kwargs,
             )
+            await notify_role_holders(
+                db,
+                role_names=("APPROVER", "ADMIN"),
+                exclude_user_id=requester.id,
+                title=f"Approval Required: {access_request.request_number}",
+                message=f"{requester.username} requested {protocol} access ({requested_duration}m, risk {risk_result.level}).",
+                notification_type="APPROVAL",
+                severity="HIGH" if risk_result.level in ("HIGH", "CRITICAL") else "MEDIUM",
+                reference_type="access_request",
+                reference_id=access_request.id,
+            )
         elif final_status == "APPROVED":
             await write_audit_log(
                 db, actor=requester, action="ACCESS_ALLOWED", result="SUCCESS", severity="INFO",
@@ -292,16 +304,31 @@ class AccessDecisionService:
     # --- cancel ---
 
     async def cancel_request(self, db: AsyncSession, access_request: AccessRequest, actor: User) -> AccessRequest:
-        check_transition(access_request.status, "CANCELLED")
-        access_request.status = "CANCELLED"
+        bind = db.get_bind()
+        is_pg = bind is not None and bind.dialect.name == "postgresql"
+        req_stmt = select(AccessRequest).where(AccessRequest.id == access_request.id)
+        if is_pg:
+            req_stmt = req_stmt.with_for_update()
+        locked_req = (await db.execute(req_stmt)).scalar_one()
+        check_transition(locked_req.status, "CANCELLED")
+        locked_req.status = "CANCELLED"
+
+        # Cancel any pending approval rows atomically under the same lock
+        app_stmt = select(Approval).where(Approval.request_id == locked_req.id, Approval.status == "PENDING")
+        if is_pg:
+            app_stmt = app_stmt.with_for_update()
+        for pending_app in (await db.execute(app_stmt)).scalars().all():
+            pending_app.status = "CANCELLED"
+            pending_app.decided_at = datetime.now(timezone.utc)
+
         await write_audit_log(
             db, actor=actor, action="ACCESS_REQUEST_CANCELLED",
-            target_type=_target_type(access_request.asset_id), target_id=str(access_request.asset_id or access_request.application_id),
-            request_id=access_request.id, result="SUCCESS", severity="INFO",
+            target_type=_target_type(locked_req.asset_id), target_id=str(locked_req.asset_id or locked_req.application_id),
+            request_id=locked_req.id, result="SUCCESS", severity="INFO",
         )
         await db.commit()
-        await db.refresh(access_request)
-        return access_request
+        await db.refresh(locked_req)
+        return locked_req
 
     # --- approve / reject ---
 
@@ -309,45 +336,57 @@ class AccessDecisionService:
         self, db: AsyncSession, *, approval: Approval, access_request: AccessRequest,
         approver: User, comment: Optional[str], source_ip: Optional[str],
     ) -> AccessRequest:
-        if approval.status != "PENDING":
-            raise InvalidTransitionError(approval.status, "APPROVED")
+        # Lock AccessRequest first, then Approval (consistent lock order prevents deadlocks).
+        bind = db.get_bind()
+        is_pg = bind is not None and bind.dialect.name == "postgresql"
+        req_stmt = select(AccessRequest).where(AccessRequest.id == access_request.id)
+        app_stmt = select(Approval).where(Approval.id == approval.id)
+        if is_pg:
+            req_stmt = req_stmt.with_for_update()
+            app_stmt = app_stmt.with_for_update()
+
+        locked_req = (await db.execute(req_stmt)).scalar_one()
+        locked_app = (await db.execute(app_stmt)).scalar_one()
+
+        if locked_app.status != "PENDING":
+            raise InvalidTransitionError(locked_app.status, "APPROVED")
 
         now = datetime.now(timezone.utc)
 
         # A request cannot be approved after its approval deadline.
-        if access_request.expires_at is not None:
-            deadline = access_request.expires_at
+        if locked_req.expires_at is not None:
+            deadline = locked_req.expires_at
             if deadline.tzinfo is None:
                 deadline = deadline.replace(tzinfo=timezone.utc)
             if deadline <= now:
                 raise InvalidTransitionError(
-                    access_request.status, "EXPIRED"
+                    locked_req.status, "EXPIRED"
                 )
 
-        if approver.id == access_request.user_id:
+        if approver.id == locked_req.user_id:
             raise SelfApprovalError(
                 "A requester cannot approve their own access request."
             )
 
-        check_transition(access_request.status, "APPROVED")
+        check_transition(locked_req.status, "APPROVED")
 
-        approval.status = "APPROVED"
-        approval.approver_id = approver.id
-        approval.comment = comment
-        approval.decided_at = now
-        approval.source_ip = source_ip
+        locked_app.status = "APPROVED"
+        locked_app.approver_id = approver.id
+        locked_app.comment = comment
+        locked_app.decided_at = now
+        locked_app.source_ip = source_ip
 
-        access_request.status = "APPROVED"
-        access_request.decided_at = now
-        access_request.decided_by = approver.id
+        locked_req.status = "APPROVED"
+        locked_req.decided_at = now
+        locked_req.decided_by = approver.id
         await db.flush()
 
         audit_kwargs = dict(
-            target_type=_target_type(access_request.asset_id),
+            target_type=_target_type(locked_req.asset_id),
             target_id=str(
-                access_request.asset_id or access_request.application_id
+                locked_req.asset_id or locked_req.application_id
             ),
-            request_id=access_request.id,
+            request_id=locked_req.id,
             source_ip=source_ip,
         )
         await write_audit_log(
@@ -356,28 +395,28 @@ class AccessDecisionService:
             metadata={"comment": comment}, **audit_kwargs,
         )
 
-        duration = access_request.requested_duration
+        duration = locked_req.requested_duration
         if (
-            access_request.policy_decision
-            and access_request.policy_decision.get("max_duration") is not None
+            locked_req.policy_decision
+            and locked_req.policy_decision.get("max_duration") is not None
         ):
             duration = min(
                 duration,
-                access_request.policy_decision["max_duration"],
+                locked_req.policy_decision["max_duration"],
             )
 
         jit = await self._jit.grant(
             db,
-            request_id=access_request.id,
-            user_id=access_request.user_id,
-            asset_id=access_request.asset_id,
-            application_id=access_request.application_id,
-            protocol=access_request.protocol,
+            request_id=locked_req.id,
+            user_id=locked_req.user_id,
+            asset_id=locked_req.asset_id,
+            application_id=locked_req.application_id,
+            protocol=locked_req.protocol,
             duration_minutes=duration,
             created_by=approver.id,
         )
 
-        access_request.status = "ACTIVE"
+        locked_req.status = "ACTIVE"
         await write_audit_log(
             db, actor=approver, action="JIT_GRANTED",
             result="SUCCESS", severity="INFO",
@@ -387,61 +426,92 @@ class AccessDecisionService:
             },
             **audit_kwargs,
         )
+        await notify_user(
+            db,
+            user_id=locked_req.user_id,
+            title=f"Access Approved: {locked_req.request_number}",
+            message=f"Your {locked_req.protocol} request was approved by {approver.username}. JIT grant valid for {duration}m.",
+            notification_type="APPROVAL",
+            severity="INFO",
+            reference_type="access_request",
+            reference_id=locked_req.id,
+        )
 
         await db.commit()
-        await db.refresh(access_request)
-        return access_request
+        await db.refresh(locked_req)
+        return locked_req
 
 
     async def reject(
         self, db: AsyncSession, *, approval: Approval, access_request: AccessRequest,
         approver: User, comment: str, source_ip: Optional[str],
     ) -> AccessRequest:
-        if approval.status != "PENDING":
-            raise InvalidTransitionError(approval.status, "REJECTED")
+        bind = db.get_bind()
+        is_pg = bind is not None and bind.dialect.name == "postgresql"
+        req_stmt = select(AccessRequest).where(AccessRequest.id == access_request.id)
+        app_stmt = select(Approval).where(Approval.id == approval.id)
+        if is_pg:
+            req_stmt = req_stmt.with_for_update()
+            app_stmt = app_stmt.with_for_update()
+
+        locked_req = (await db.execute(req_stmt)).scalar_one()
+        locked_app = (await db.execute(app_stmt)).scalar_one()
+
+        if locked_app.status != "PENDING":
+            raise InvalidTransitionError(locked_app.status, "REJECTED")
 
         now = datetime.now(timezone.utc)
 
         # An expired request cannot receive a new approval decision.
-        if access_request.expires_at is not None:
-            deadline = access_request.expires_at
+        if locked_req.expires_at is not None:
+            deadline = locked_req.expires_at
             if deadline.tzinfo is None:
                 deadline = deadline.replace(tzinfo=timezone.utc)
             if deadline <= now:
                 raise InvalidTransitionError(
-                    access_request.status, "EXPIRED"
+                    locked_req.status, "EXPIRED"
                 )
 
-        if approver.id == access_request.user_id:
+        if approver.id == locked_req.user_id:
             raise SelfApprovalError(
                 "A requester cannot reject their own access request."
             )
 
-        check_transition(access_request.status, "REJECTED")
+        check_transition(locked_req.status, "REJECTED")
 
-        approval.status = "REJECTED"
-        approval.approver_id = approver.id
-        approval.comment = comment
-        approval.decided_at = now
-        approval.source_ip = source_ip
+        locked_app.status = "REJECTED"
+        locked_app.approver_id = approver.id
+        locked_app.comment = comment
+        locked_app.decided_at = now
+        locked_app.source_ip = source_ip
 
-        access_request.status = "REJECTED"
-        access_request.decided_at = now
-        access_request.decided_by = approver.id
+        locked_req.status = "REJECTED"
+        locked_req.decided_at = now
+        locked_req.decided_by = approver.id
 
         await write_audit_log(
             db, actor=approver, action="APPROVAL_REJECTED",
-            target_type=_target_type(access_request.asset_id),
+            target_type=_target_type(locked_req.asset_id),
             target_id=str(
-                access_request.asset_id or access_request.application_id
+                locked_req.asset_id or locked_req.application_id
             ),
-            request_id=access_request.id,
+            request_id=locked_req.id,
             source_ip=source_ip,
             result="DENIED",
             severity="MEDIUM",
             metadata={"comment": comment},
         )
+        await notify_user(
+            db,
+            user_id=locked_req.user_id,
+            title=f"Access Rejected: {locked_req.request_number}",
+            message=f"Your {locked_req.protocol} request was rejected by {approver.username}.",
+            notification_type="APPROVAL",
+            severity="MEDIUM",
+            reference_type="access_request",
+            reference_id=locked_req.id,
+        )
 
         await db.commit()
-        await db.refresh(access_request)
-        return access_request
+        await db.refresh(locked_req)
+        return locked_req

@@ -23,7 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.audit import client_ip, write_audit_log
 from app.core.config import settings
-from app.core.deps import PermissionChecker, get_db
+from app.core.deps import PermissionChecker, check_step_up_mfa, get_db
 from app.models.asset import Asset
 from app.models.user import User
 from app.models.vault_ref import VaultRef
@@ -36,6 +36,7 @@ from app.services.credential_provisioning import (
     bound_assets,
     provision,
 )
+from app.services.credential_rotation import CredentialRotationService, RotationError
 
 router = APIRouter(tags=["Asset credentials"])
 
@@ -162,7 +163,12 @@ async def set_asset_credential(
     asset_id: UUID, body: CredentialInput, request: Request, db: AsyncSession = Depends(get_db),
     actor: User = Depends(PermissionChecker("vault", "manage")),
 ):
-    """Provision or rotate the credential of an existing asset (also the retry after a partial failure)."""
+    """Provision or reconcile the credential of an existing asset (also clears quarantine after verification)."""
+    if not check_step_up_mfa(request, required=True):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "Fresh step-up MFA authentication is required for credential management.",
+        )
     asset = (await db.execute(select(Asset).where(Asset.id == asset_id, Asset.is_deleted == False))).scalar_one_or_none()  # noqa: E712
     if asset is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Asset not found")
@@ -190,6 +196,25 @@ class CredentialRotateInput(BaseModel):
     password: Optional[SecretStr] = Field(default=None, min_length=12, max_length=4096)
 
 
+class RotationPolicyInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    rotation_interval_days: Optional[int] = Field(default=None, ge=1, le=365)
+    post_session_rotation: Optional[bool] = None
+
+
+class RotationPolicyOut(BaseModel):
+    asset_id: UUID
+    vault_path: str
+    rotation_interval_days: Optional[int]
+    post_session_rotation: bool
+    rotation_status: str
+    quarantined: bool
+    rotation_error: Optional[str]
+
+
+_rotation_service = CredentialRotationService()
+
+
 @router.post("/assets/{asset_id}/credential/rotate", response_model=ProvisionedCredential)
 async def rotate_asset_credential(
     asset_id: UUID,
@@ -198,65 +223,86 @@ async def rotate_asset_credential(
     db: AsyncSession = Depends(get_db),
     actor: User = Depends(PermissionChecker("vault", "manage")),
 ):
-    """Rotate an asset's active Vault credential (explicit or server-generated entropy)."""
-    asset = (await db.execute(select(Asset).where(Asset.id == asset_id, Asset.is_deleted == False))).scalar_one_or_none()  # noqa: E712
+    """Perform genuine target + OpenBao credential rotation (never vault-only)."""
+    if not check_step_up_mfa(request, required=True):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "Fresh step-up MFA authentication is required to rotate privileged credentials.",
+        )
+
+    asset = (
+        await db.execute(select(Asset).where(Asset.id == asset_id, Asset.is_deleted == False))  # noqa: E712
+    ).scalar_one_or_none()
     if asset is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Asset not found")
 
+    explicit = body.password.get_secret_value() if (body and body.password) else None
+    try:
+        result = await _rotation_service.rotate_asset_credential(
+            db,
+            asset=asset,
+            actor=actor,
+            source_ip=client_ip(request),
+            explicit_password=explicit,
+            trigger="MANUAL",
+        )
+    except RotationError as exc:
+        return JSONResponse(status_code=exc.http_status, content=exc.body())
+    finally:
+        del explicit
+
+    await db.refresh(asset)
+    return ProvisionedCredential(
+        asset=AssetOut.model_validate(asset),
+        vault_path=result.vault_path,
+        version=result.version,
+        username=result.username,
+    )
+
+
+@router.patch("/assets/{asset_id}/credential/rotation-policy", response_model=RotationPolicyOut)
+async def update_rotation_policy(
+    asset_id: UUID,
+    body: RotationPolicyInput,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    actor: User = Depends(PermissionChecker("vault", "manage")),
+):
+    """Configure scheduled or post-session rotation policy for an asset's active credential reference."""
     ref = (
         await db.execute(
-            select(VaultRef).where(VaultRef.asset_id == asset_id, VaultRef.is_active == True)
+            select(VaultRef).where(VaultRef.asset_id == asset_id, VaultRef.is_active == True)  # noqa: E712
         )
     ).scalars().first()
     if ref is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No active credential reference for this asset")
 
-    prefix = f"{settings.OPENBAO_SECRET_PATH_PREFIX}/assets/"
-    if not ref.vault_path.startswith(prefix):
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Active vault path is not inside assets prefix")
-    secret_name = ref.vault_path[len(prefix):]
+    if body.rotation_interval_days is not None:
+        ref.rotation_interval_days = body.rotation_interval_days
+    if body.post_session_rotation is not None:
+        ref.post_session_rotation = body.post_session_rotation
 
-    new_secret = body.password.get_secret_value() if (body and body.password) else secrets.token_urlsafe(24)
-    username = ref.username or "pamuser"
-
-    savepoint = await db.begin_nested()
-    try:
-        result = await provision(
-            db,
-            asset_id=asset.id,
-            secret_name=secret_name,
-            username=username,
-            secret=new_secret,
-            secret_type=ref.secret_type,
-        )
-    except ProvisioningError as exc:
-        await savepoint.rollback()
-        await _audit(
-            db, request, actor, asset_id=asset_id, result="FAILURE", severity="HIGH",
-            stage=exc.stage, error_code=exc.code, secret_name=secret_name, action_mode="ROTATE",
-        )
-        await db.commit()
-        return _error(exc)
-    finally:
-        del new_secret
-
-    await savepoint.commit()
     await write_audit_log(
         db,
         actor=actor,
-        action="CREDENTIAL_ROTATED",
+        action="ROTATION_POLICY_UPDATED",
         target_type="asset",
-        target_id=str(asset.id),
+        target_id=str(asset_id),
         source_ip=client_ip(request),
         result="SUCCESS",
-        severity="HIGH",
-        metadata={"secret_reference": result.path, "version": result.version, "secret_type": ref.secret_type},
+        severity="MEDIUM",
+        metadata={
+            "rotation_interval_days": ref.rotation_interval_days,
+            "post_session_rotation": ref.post_session_rotation,
+        },
     )
     await db.commit()
-    await db.refresh(asset)
-    return ProvisionedCredential(
-        asset=AssetOut.model_validate(asset),
-        vault_path=result.path,
-        version=result.version,
-        username=username,
+    return RotationPolicyOut(
+        asset_id=asset_id,
+        vault_path=ref.vault_path,
+        rotation_interval_days=ref.rotation_interval_days,
+        post_session_rotation=ref.post_session_rotation,
+        rotation_status=ref.rotation_status,
+        quarantined=ref.quarantined,
+        rotation_error=ref.rotation_error,
     )

@@ -42,6 +42,9 @@ def build_secret_provider(config: Settings) -> SecretProvider:
             connect_timeout=config.OPENBAO_CONNECT_TIMEOUT_SECONDS,
             request_timeout=config.OPENBAO_REQUEST_TIMEOUT_SECONDS,
             ca_cert=config.OPENBAO_CA_CERT or None,
+            role_id=config.OPENBAO_APPROLE_ROLE_ID,
+            secret_id=config.OPENBAO_APPROLE_SECRET_ID,
+            approle_mount=config.OPENBAO_APPROLE_MOUNT,
         )
     raise SecretProviderConfigError("Unknown SECRET_PROVIDER")
 

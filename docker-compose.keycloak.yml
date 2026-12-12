@@ -15,5 +15,8 @@ services:
       context: .
       dockerfile: infrastructure/keycloak/Dockerfile
     command: ["start-dev", "--import-realm"]
+    environment:
+      SECUREPAM_WEBHOOK_URL: ${SECUREPAM_WEBHOOK_URL:-http://backend:8000/api/v1/auth/keycloak-events}
+      SECUREPAM_WEBHOOK_SECRET: ${KEYCLOAK_WEBHOOK_SECRET:-}
     volumes:
       - ./infrastructure/keycloak/realm-import:/opt/keycloak/data/import:ro

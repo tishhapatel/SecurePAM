@@ -127,10 +127,13 @@ async def provision(db: AsyncSession, *, asset_id: UUID, secret_name: str, usern
                                 f"Version {version} exists in OpenBao but is NOT bound. Check that the reader policy "
                                 "covers this path and retry (a retry writes a newer version).", 502, written_version=version)
 
+    from datetime import datetime, timezone
     await db.execute(update(VaultRef).where(VaultRef.asset_id == asset_id, VaultRef.is_active == True)  # noqa: E712
                      .values(is_active=False))
     ref = VaultRef(asset_id=asset_id, provider=settings.SECRET_PROVIDER, vault_path=path, secret_type=secret_type,
-                   username=username, secret_version=None, is_active=True)
+                   username=username, secret_version=None, is_active=True,
+                   last_rotated=datetime.now(timezone.utc), rotation_status="ACTIVE",
+                   rotation_error=None, quarantined=False)
     db.add(ref)
     await db.flush()
     return ProvisioningResult(vault_ref=ref, path=path, version=version)

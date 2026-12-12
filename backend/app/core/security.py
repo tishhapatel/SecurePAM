@@ -2,7 +2,7 @@
 Security utilities — token validation, password hashing, and cryptographic helpers.
 
 IMPORTANT: This module does NOT implement custom cryptography.
-It wraps mature libraries (python-jose, passlib) for standard operations.
+It wraps mature libraries (PyJWT, passlib) for standard operations.
 """
 
 import uuid
@@ -10,7 +10,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional
 
 import bcrypt
-from jose import JWTError, jwt
+import jwt
+from jwt import PyJWTError as JWTError
 from passlib.context import CryptContext
 
 from app.core.config import settings

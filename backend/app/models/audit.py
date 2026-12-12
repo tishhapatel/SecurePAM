@@ -11,7 +11,7 @@ import uuid
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import DateTime, ForeignKey, String, Text
+from sqlalchemy import BigInteger, DateTime, ForeignKey, String, Text
 from sqlalchemy.dialects.postgresql import JSON, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -20,6 +20,20 @@ from app.database.base import Base, UUIDMixin
 
 class AuditLog(Base, UUIDMixin):
     __tablename__ = "audit_logs"
+
+    # Monotonic chain sequence & tamper-evident SHA-256 hash linkage
+    sequence_number: Mapped[Optional[int]] = mapped_column(
+        BigInteger, unique=True, nullable=True, index=True,
+        comment="Monotonically increasing event sequence for chain verification"
+    )
+    previous_hash: Mapped[Optional[str]] = mapped_column(
+        String(64), nullable=True,
+        comment="SHA-256 hex digest of the preceding audit event (or GENESIS)"
+    )
+    event_hash: Mapped[Optional[str]] = mapped_column(
+        String(64), nullable=True, index=True,
+        comment="Deterministic SHA-256 hex digest of this audit event + previous_hash"
+    )
 
     # Unique event identifier
     event_id: Mapped[str] = mapped_column(

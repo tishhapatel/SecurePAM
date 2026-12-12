@@ -105,4 +105,13 @@ id_ed25519*
 
 # Secret-bearing Keycloak realm exports and local handoff packages
 *-realm.json
+!infrastructure/keycloak/realm-import/securepam-realm.json
 SecurePAM_keycloak_Package.*
+
+# Local lab target secrets, TLS certs, and backups
+infrastructure/lab-targets/.env
+infrastructure/lab-targets/.rdp_password
+infrastructure/nginx/certs/
+backups/
+*.enc
+*.sha256

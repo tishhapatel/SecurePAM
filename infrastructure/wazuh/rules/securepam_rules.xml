@@ -111,4 +111,36 @@
     <mitre><id>T1059.004</id></mitre>
     <group>securepam_linux_telemetry,</group>
   </rule>
+
+  <!-- 13. Credential rotation & quarantine alerts -->
+  <rule id="100113" level="6">
+    <if_sid>100100</if_sid>
+    <field name="securepam.action">^CREDENTIAL_ROTATED$</field>
+    <description>SecurePAM: Privileged target credential rotated for $(securepam.target_id)</description>
+    <group>credential_rotation,</group>
+  </rule>
+
+  <rule id="100114" level="12">
+    <if_sid>100100</if_sid>
+    <field name="securepam.action">^CREDENTIAL_QUARANTINED$|^CREDENTIAL_ROTATION_FAILED$</field>
+    <description>SecurePAM: CRITICAL credential rotation failure or quarantine on $(securepam.target_id)</description>
+    <group>credential_rotation,vault_security,</group>
+  </rule>
+
+  <!-- 14. Emergency break-glass access -->
+  <rule id="100115" level="12">
+    <if_sid>100100</if_sid>
+    <field name="securepam.action">^BREAK_GLASS_REQUESTED$|^BREAK_GLASS_ACTIVATED$</field>
+    <description>SecurePAM: CRITICAL emergency break-glass privileged access invoked by $(securepam.actor)</description>
+    <mitre><id>T1078</id></mitre>
+    <group>break_glass,privileged_access,</group>
+  </rule>
+
+  <!-- 15. Approval, JIT lifecycle, and session events -->
+  <rule id="100116" level="5">
+    <if_sid>100100</if_sid>
+    <field name="securepam.action">^APPROVAL_GRANTED$|^APPROVAL_REJECTED$|^JIT_GRANTED$|^SESSION_STARTED$|^SESSION_TERMINATED$</field>
+    <description>SecurePAM: Privileged lifecycle event $(securepam.action) by $(securepam.actor)</description>
+    <group>pam_lifecycle,</group>
+  </rule>
 </group>
