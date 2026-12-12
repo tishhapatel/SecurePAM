@@ -10,6 +10,7 @@ RUN mvn -B -q -DskipTests package
 
 FROM quay.io/keycloak/keycloak:24.0
 COPY --from=provider-build /workspace/target/securepam-keycloak-otp-audit.jar /opt/keycloak/providers/securepam-keycloak-otp-audit.jar
+COPY infrastructure/keycloak/themes/securepam /opt/keycloak/themes/securepam
 # Database vendor must be fixed at build time for the optimized image.
 ENV KC_DB=postgres
 RUN /opt/keycloak/bin/kc.sh build

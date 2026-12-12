@@ -91,6 +91,12 @@ services:
       - WAZUH_INDEXER_URL=${WAZUH_INDEXER_URL:-}
       - WAZUH_INDEXER_USER=${WAZUH_INDEXER_USER:-}
       - WAZUH_INDEXER_PASSWORD=${WAZUH_INDEXER_PASSWORD:-}
+      - SMTP_HOST=${SMTP_HOST:-smtp.gmail.com}
+      - SMTP_PORT=${SMTP_PORT:-587}
+      - SMTP_USER=${SMTP_USER:-tishavijaypatel17@gmail.com}
+      - SMTP_FROM_NAME=${SMTP_FROM_NAME:-SecurePAM Security}
+      - SMTP_PASSWORD_FILE=/run/secrets/smtp_password
+      - FRONTEND_PUBLIC_URL=${FRONTEND_PUBLIC_URL:-http://localhost:3002}
     ports:
       - "${BACKEND_PORT:-8001}:8000"
     volumes:
@@ -100,6 +106,7 @@ services:
       - openbao_runtime:/run/openbao:ro
       - ssh_known_hosts:/data/ssh:ro
       - ./infrastructure/browser-isolation/.isolation_token:/run/secrets/isolation_token:ro
+      - ./.smtp.secret:/run/secrets/smtp_password:ro
     command:
       - sh
       - -c
@@ -153,8 +160,10 @@ services:
       - ./frontend/src:/app/src
       - ./frontend/public:/app/public
       - ./frontend/index.html:/app/index.html
+      - ./frontend/vite.config.ts:/app/vite.config.ts:ro
     environment:
       - VITE_API_URL=http://localhost:8001
+      - VITE_PROXY_TARGET=http://backend:8000
       - VITE_APP_NAME=SecurePAM
     depends_on:
       - backend

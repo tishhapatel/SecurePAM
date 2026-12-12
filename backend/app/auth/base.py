@@ -25,7 +25,10 @@ from dataclasses import dataclass, field
 import time
 from typing import List, Optional, Protocol
 
-_MFA_AMR_VALUES = frozenset({"otp", "totp", "mfa", "hwk", "swk", "webauthn", "fido"})
+_PHISHING_RESISTANT_AMR = frozenset({"hwk", "webauthn", "fido"})
+_STRONG_MFA_AMR_VALUES = frozenset({"otp", "totp", "mfa", "hwk", "swk", "webauthn", "fido"})
+_EMAIL_OTP_AMR_VALUES = frozenset({"email_otp"})
+_MFA_AMR_VALUES = _STRONG_MFA_AMR_VALUES | _EMAIL_OTP_AMR_VALUES
 _MFA_ACR_VALUES = frozenset({"mfa", "aal2", "aal3", "urn:keycloak:acr:mfa", "gold", "silver", "2", "3"})
 
 
@@ -46,15 +49,40 @@ class TokenIdentity:
     preferred_username: Optional[str] = None
 
 
+def classify_auth_assurance(identity: Optional[TokenIdentity]) -> str:
+    """Distinguish authentication assurance levels: PHISHING_RESISTANT, TOTP, EMAIL_OTP, or PASSWORD_ONLY.
+
+    Email OTP is explicitly separated from stronger authenticators and is never
+    classified as phishing-resistant.
+    """
+    if identity is None:
+        return "PASSWORD_ONLY"
+    amr_lower = {a.strip().lower() for a in identity.amr if isinstance(a, str) and a.strip()}
+    acr_lower = (identity.acr or "").strip().lower()
+    if amr_lower & _PHISHING_RESISTANT_AMR:
+        return "PHISHING_RESISTANT"
+    if (amr_lower & _STRONG_MFA_AMR_VALUES) or (acr_lower in _MFA_ACR_VALUES):
+        return "TOTP"
+    if amr_lower & _EMAIL_OTP_AMR_VALUES:
+        return "EMAIL_OTP"
+    return "PASSWORD_ONLY"
+
+
 def is_step_up_mfa_satisfied(
-    identity: Optional[TokenIdentity], *, max_age_seconds: int = 0, now: Optional[int] = None
+    identity: Optional[TokenIdentity],
+    *,
+    max_age_seconds: int = 0,
+    now: Optional[int] = None,
+    require_strong_mfa: bool = False,
 ) -> bool:
     """Verify token carries MFA assurance claims and satisfies optional auth_time freshness."""
     if identity is None:
         return False
-    amr_lower = {a.strip().lower() for a in identity.amr if isinstance(a, str) and a.strip()}
-    acr_lower = (identity.acr or "").strip().lower()
-    has_mfa = bool(amr_lower & _MFA_AMR_VALUES) or (acr_lower in _MFA_ACR_VALUES)
+    assurance = classify_auth_assurance(identity)
+    if require_strong_mfa:
+        has_mfa = assurance in ("PHISHING_RESISTANT", "TOTP")
+    else:
+        has_mfa = assurance in ("PHISHING_RESISTANT", "TOTP", "EMAIL_OTP")
     if not has_mfa:
         return False
     if max_age_seconds > 0 and identity.auth_time is not None:

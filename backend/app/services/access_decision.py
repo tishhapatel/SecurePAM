@@ -41,7 +41,7 @@ from app.models.user import User
 from app.policies import PolicyDecision, PolicyEvaluator
 from app.risk import RiskConfiguration, RiskContext, RiskResult, evaluate_risk, load_risk_configuration
 from app.services.jit_service import JITService
-from app.services.notification_service import notify_role_holders, notify_user
+from app.services.notification_service import notify_role_holders, notify_user, portal_url
 
 # How long a request sits in the approval queue before it lapses on its
 # own if nobody acts on it. Project-specific constant, not derived from
@@ -263,22 +263,72 @@ class AccessDecisionService:
                 db, actor=requester, action="ACCESS_DENIED", result="DENIED", severity="HIGH",
                 metadata={"reasons": decision_reasons}, **audit_kwargs,
             )
+            target_label = target.name if target else str(asset_id or application_id)
+            await notify_role_holders(
+                db,
+                role_names=("ADMIN", "AUDITOR"),
+                title=f"Security Alert: Access Denied ({access_request.request_number})",
+                message=(
+                    f"Access request {access_request.request_number} by {requester.username} "
+                    f"for {target_label} ({protocol}) was DENIED (risk: {risk_result.level})."
+                ),
+                notification_type="SECURITY_ALERT",
+                severity="HIGH",
+                reference_type="access_request",
+                reference_id=access_request.id,
+                send_email=True,
+                email_subject=f"SecurePAM | Security Alert: Access Denied ({access_request.request_number})",
+                email_body_builder=(
+                    "Dear {display_name},\n\n"
+                    "A high-severity access denial event has occurred in SecurePAM.\n\n"
+                    f"Request ID:       {access_request.request_number}\n"
+                    f"Requesting user:  {requester.username}\n"
+                    f"Target:           {target_label} ({protocol})\n"
+                    f"Risk level:       {risk_result.level}\n"
+                    f"Reason:           {'; '.join(decision_reasons) or 'Policy denial'}\n\n"
+                    f"Review audit logs (authentication required):\n{portal_url('/audit')}\n\n"
+                    "Regards,\n"
+                    "SecurePAM Security\n"
+                    "Risk-Adaptive Privileged Access Management Platform\n"
+                ),
+                dedup_key=f"access_denied:{access_request.id}",
+            )
         elif final_status == "APPROVAL_REQUIRED":
             db.add(Approval(request_id=access_request.id, status="PENDING"))
             await write_audit_log(
                 db, actor=requester, action="APPROVAL_REQUESTED", result="SUCCESS", severity="MEDIUM",
                 metadata={"reasons": decision_reasons}, **audit_kwargs,
             )
+            target_label = target.name if target else str(asset_id or application_id)
             await notify_role_holders(
                 db,
-                role_names=("APPROVER", "ADMIN"),
+                role_names=("APPROVER",),
                 exclude_user_id=requester.id,
                 title=f"Approval Required: {access_request.request_number}",
-                message=f"{requester.username} requested {protocol} access ({requested_duration}m, risk {risk_result.level}).",
+                message=f"{requester.username} requested {protocol} access to {target_label} ({requested_duration}m, risk {risk_result.level}).",
                 notification_type="APPROVAL",
                 severity="HIGH" if risk_result.level in ("HIGH", "CRITICAL") else "MEDIUM",
                 reference_type="access_request",
                 reference_id=access_request.id,
+                send_email=True,
+                email_subject=f"SecurePAM | Approval Required: {access_request.request_number}",
+                email_body_builder=(
+                    "Dear {display_name},\n\n"
+                    "A privileged access request requires your review and approval.\n\n"
+                    f"Request ID:         {access_request.request_number}\n"
+                    f"Requesting user:    {requester.username}\n"
+                    f"Target name:        {target_label} ({protocol})\n"
+                    f"Requested duration: {requested_duration} minutes\n"
+                    f"Evaluated risk:     {risk_result.level} (score {risk_result.score})\n"
+                    f"Justification:      {reason}\n\n"
+                    "Sign in to the authenticated SecurePAM Approvals page to approve or reject:\n"
+                    f"{portal_url('/approvals')}\n\n"
+                    "Note: Approval can only be completed inside the authenticated SecurePAM portal.\n\n"
+                    "Regards,\n"
+                    "SecurePAM Security\n"
+                    "Risk-Adaptive Privileged Access Management Platform\n"
+                ),
+                dedup_key=f"approval_req:{access_request.id}",
             )
         elif final_status == "APPROVED":
             await write_audit_log(
@@ -306,7 +356,11 @@ class AccessDecisionService:
     async def cancel_request(self, db: AsyncSession, access_request: AccessRequest, actor: User) -> AccessRequest:
         bind = db.get_bind()
         is_pg = bind is not None and bind.dialect.name == "postgresql"
-        req_stmt = select(AccessRequest).where(AccessRequest.id == access_request.id)
+        req_stmt = (
+            select(AccessRequest)
+            .where(AccessRequest.id == access_request.id)
+            .execution_options(populate_existing=True)
+        )
         if is_pg:
             req_stmt = req_stmt.with_for_update()
         locked_req = (await db.execute(req_stmt)).scalar_one()
@@ -314,7 +368,11 @@ class AccessDecisionService:
         locked_req.status = "CANCELLED"
 
         # Cancel any pending approval rows atomically under the same lock
-        app_stmt = select(Approval).where(Approval.request_id == locked_req.id, Approval.status == "PENDING")
+        app_stmt = (
+            select(Approval)
+            .where(Approval.request_id == locked_req.id, Approval.status == "PENDING")
+            .execution_options(populate_existing=True)
+        )
         if is_pg:
             app_stmt = app_stmt.with_for_update()
         for pending_app in (await db.execute(app_stmt)).scalars().all():
@@ -339,8 +397,16 @@ class AccessDecisionService:
         # Lock AccessRequest first, then Approval (consistent lock order prevents deadlocks).
         bind = db.get_bind()
         is_pg = bind is not None and bind.dialect.name == "postgresql"
-        req_stmt = select(AccessRequest).where(AccessRequest.id == access_request.id)
-        app_stmt = select(Approval).where(Approval.id == approval.id)
+        req_stmt = (
+            select(AccessRequest)
+            .where(AccessRequest.id == access_request.id)
+            .execution_options(populate_existing=True)
+        )
+        app_stmt = (
+            select(Approval)
+            .where(Approval.id == approval.id)
+            .execution_options(populate_existing=True)
+        )
         if is_pg:
             req_stmt = req_stmt.with_for_update()
             app_stmt = app_stmt.with_for_update()
@@ -435,6 +501,22 @@ class AccessDecisionService:
             severity="INFO",
             reference_type="access_request",
             reference_id=locked_req.id,
+            send_email=True,
+            email_subject=f"SecurePAM | Access Approved: {locked_req.request_number}",
+            email_body=(
+                f"Dear Operator,\n\n"
+                f"Your privileged access request has been APPROVED.\n\n"
+                f"Request reference:  {locked_req.request_number}\n"
+                f"Decision:           APPROVED by {approver.username}\n"
+                f"Protocol:           {locked_req.protocol}\n"
+                f"Approved duration:  {duration} minutes\n"
+                f"Expires at (UTC):   {jit.expires_at.isoformat()}\n\n"
+                f"Launch your authorized session inside SecurePAM:\n{portal_url('/sessions')}\n\n"
+                "Regards,\n"
+                "SecurePAM Security\n"
+                "Risk-Adaptive Privileged Access Management Platform\n"
+            ),
+            dedup_key=f"approved:{locked_req.id}",
         )
 
         await db.commit()
@@ -448,8 +530,16 @@ class AccessDecisionService:
     ) -> AccessRequest:
         bind = db.get_bind()
         is_pg = bind is not None and bind.dialect.name == "postgresql"
-        req_stmt = select(AccessRequest).where(AccessRequest.id == access_request.id)
-        app_stmt = select(Approval).where(Approval.id == approval.id)
+        req_stmt = (
+            select(AccessRequest)
+            .where(AccessRequest.id == access_request.id)
+            .execution_options(populate_existing=True)
+        )
+        app_stmt = (
+            select(Approval)
+            .where(Approval.id == approval.id)
+            .execution_options(populate_existing=True)
+        )
         if is_pg:
             req_stmt = req_stmt.with_for_update()
             app_stmt = app_stmt.with_for_update()
@@ -510,6 +600,21 @@ class AccessDecisionService:
             severity="MEDIUM",
             reference_type="access_request",
             reference_id=locked_req.id,
+            send_email=True,
+            email_subject=f"SecurePAM | Access Rejected: {locked_req.request_number}",
+            email_body=(
+                f"Dear Operator,\n\n"
+                f"Your privileged access request has been REJECTED.\n\n"
+                f"Request reference:  {locked_req.request_number}\n"
+                f"Decision:           REJECTED by {approver.username}\n"
+                f"Protocol:           {locked_req.protocol}\n"
+                f"Approver comment:   {comment}\n\n"
+                f"View request history inside SecurePAM:\n{portal_url('/access-requests')}\n\n"
+                "Regards,\n"
+                "SecurePAM Security\n"
+                "Risk-Adaptive Privileged Access Management Platform\n"
+            ),
+            dedup_key=f"rejected:{locked_req.id}",
         )
 
         await db.commit()

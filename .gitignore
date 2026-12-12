@@ -115,3 +115,6 @@ infrastructure/nginx/certs/
 backups/
 *.enc
 *.sha256
+.smtp.secret
+DEMO_CREDENTIALS.local.*
+demo-credentials.local.*

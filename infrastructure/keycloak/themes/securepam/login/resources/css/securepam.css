@@ -1,0 +1,210 @@
+:root {
+  --sp-bg: #020617;
+  --sp-surface: #0f172a;
+  --sp-border: #1e293b;
+  --sp-accent: #0284c7;
+  --sp-accent-hover: #0369a1;
+  --sp-cyan: #38bdf8;
+  --sp-text: #f1f5f9;
+  --sp-muted: #94a3b8;
+  --sp-danger-bg: rgba(127, 29, 29, 0.35);
+  --sp-danger-border: rgba(239, 68, 68, 0.45);
+  --sp-danger-text: #fecaca;
+  --sp-info-bg: rgba(6, 78, 59, 0.35);
+  --sp-info-border: rgba(16, 185, 129, 0.45);
+  --sp-info-text: #a7f3d0;
+}
+
+body.sp-body {
+  margin: 0;
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle at top, #0f172a 0%, #020617 70%);
+  color: var(--sp-text);
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  padding: 1.5rem;
+  box-sizing: border-box;
+}
+
+.sp-card {
+  width: 100%;
+  max-width: 440px;
+  background: var(--sp-surface);
+  border: 1px solid var(--sp-border);
+  border-radius: 14px;
+  padding: 2rem;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+}
+
+.sp-brand {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-bottom: 1.5rem;
+}
+
+.sp-logo {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: rgba(56, 189, 248, 0.12);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--sp-cyan);
+}
+
+.sp-brand-title {
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: var(--sp-text);
+  line-height: 1.2;
+}
+
+.sp-brand-sub {
+  font-size: 0.75rem;
+  color: var(--sp-muted);
+}
+
+.sp-heading {
+  font-size: 1.3rem;
+  font-weight: 700;
+  margin: 0 0 0.5rem;
+}
+
+.sp-desc {
+  font-size: 0.875rem;
+  color: var(--sp-muted);
+  margin: 0 0 1.25rem;
+  line-height: 1.5;
+}
+
+.sp-email-pill {
+  display: inline-block;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.85rem;
+  color: var(--sp-cyan);
+  background: rgba(56, 189, 248, 0.1);
+  border: 1px solid rgba(56, 189, 248, 0.25);
+  border-radius: 6px;
+  padding: 0.15rem 0.5rem;
+}
+
+.sp-alert {
+  border-radius: 8px;
+  padding: 0.75rem 0.9rem;
+  font-size: 0.83rem;
+  margin-bottom: 1rem;
+  line-height: 1.45;
+}
+
+.sp-alert-error {
+  background: var(--sp-danger-bg);
+  border: 1px solid var(--sp-danger-border);
+  color: var(--sp-danger-text);
+}
+
+.sp-alert-info {
+  background: var(--sp-info-bg);
+  border: 1px solid var(--sp-info-border);
+  color: var(--sp-info-text);
+}
+
+.sp-label {
+  display: block;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: #cbd5e1;
+  margin-bottom: 0.4rem;
+}
+
+.sp-otp-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0.85rem 1rem;
+  border-radius: 8px;
+  border: 1px solid #334155;
+  background: #020617;
+  color: var(--sp-text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 1.6rem;
+  letter-spacing: 0.45em;
+  text-align: center;
+  outline: none;
+  margin-bottom: 1rem;
+}
+
+.sp-otp-input:focus {
+  border-color: var(--sp-cyan);
+  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.18);
+}
+
+.sp-btn-primary {
+  width: 100%;
+  padding: 0.75rem 1rem;
+  border-radius: 8px;
+  border: none;
+  background: var(--sp-accent);
+  color: #ffffff;
+  font-size: 0.92rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.sp-btn-primary:hover {
+  background: var(--sp-accent-hover);
+}
+
+.sp-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-top: 1.15rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--sp-border);
+}
+
+.sp-btn-secondary {
+  background: transparent;
+  border: 1px solid #334155;
+  color: #cbd5e1;
+  padding: 0.45rem 0.8rem;
+  border-radius: 7px;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+.sp-btn-secondary:hover:not(:disabled) {
+  border-color: var(--sp-cyan);
+  color: var(--sp-cyan);
+}
+
+.sp-btn-secondary:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.sp-btn-link {
+  background: transparent;
+  border: none;
+  color: var(--sp-muted);
+  font-size: 0.8rem;
+  cursor: pointer;
+  padding: 0.35rem 0.2rem;
+}
+
+.sp-btn-link:hover {
+  color: var(--sp-text);
+  text-decoration: underline;
+}
+
+.sp-footnote {
+  margin-top: 1rem;
+  font-size: 0.74rem;
+  color: #64748b;
+  text-align: center;
+}

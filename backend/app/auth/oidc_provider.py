@@ -153,6 +153,11 @@ class OIDCTokenValidator(TokenValidator):
         else:
             amr = []
 
+        # Include SecurePAM Email OTP session-note assurance claim without conflating with TOTP/WebAuthn
+        raw_sp_amr = claims.get("securepam_amr")
+        if isinstance(raw_sp_amr, str) and raw_sp_amr.strip() and raw_sp_amr not in amr:
+            amr.append(raw_sp_amr.strip())
+
         raw_acr = claims.get("acr")
         acr = raw_acr if isinstance(raw_acr, str) else None
         raw_auth_time = claims.get("auth_time")

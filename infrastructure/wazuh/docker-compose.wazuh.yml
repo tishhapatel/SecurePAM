@@ -22,7 +22,7 @@ services:
     profiles: ["security-monitoring", "full"]
     volumes:
       - wazuh_certs:/certificates
-      - ./config/certs.yml:/config/certs.yml:ro
+      - ./infrastructure/wazuh/config/certs.yml:/config/certs.yml:ro
     restart: "no"
 
   wazuh-indexer:
@@ -31,7 +31,7 @@ services:
     profiles: ["security-monitoring", "full"]
     hostname: wazuh.indexer
     environment:
-      OPENSEARCH_JAVA_OPTS: "-Xms512m -Xmx512m"
+      OPENSEARCH_JAVA_OPTS: "-Xms768m -Xmx768m -XX:MaxDirectMemorySize=512m"
     ulimits:
       memlock:
         soft: -1
@@ -43,7 +43,8 @@ services:
       - "127.0.0.1:${WAZUH_INDEXER_HOST_PORT:-19200}:9200"
     volumes:
       - wazuh_indexer_data:/var/lib/wazuh-indexer
-      - wazuh_certs:/usr/share/wazuh-indexer/config/certs:ro
+      - wazuh_certs:/usr/share/wazuh-indexer/certs:ro
+      - ./infrastructure/wazuh/config/wazuh.indexer.yml:/usr/share/wazuh-indexer/opensearch.yml:ro
     depends_on:
       wazuh-certs-generator:
         condition: service_completed_successfully
@@ -83,10 +84,10 @@ services:
       - wazuh_queue:/var/ossec/queue
       - wazuh_certs:/etc/ssl/wazuh-certs:ro
       - siem_logs:/data/logs:ro
-      - ./decoders/securepam_decoder.xml:/var/ossec/etc/decoders/securepam_decoder.xml:ro
-      - ./rules/securepam_rules.xml:/var/ossec/etc/rules/securepam_rules.xml:ro
-      - ./config/ossec_securepam.conf:/var/ossec/etc/localfile_securepam.conf:ro
-      - ./config/manager-entrypoint.sh:/usr/local/bin/securepam-manager-entrypoint.sh:ro
+      - ./infrastructure/wazuh/decoders/securepam_decoder.xml:/etc/securepam-wazuh/securepam_decoder.xml:ro
+      - ./infrastructure/wazuh/rules/securepam_rules.xml:/etc/securepam-wazuh/securepam_rules.xml:ro
+      - ./infrastructure/wazuh/config/ossec_securepam.conf:/etc/securepam-wazuh/localfile_securepam.conf:ro
+      - ./infrastructure/wazuh/config/manager-entrypoint.sh:/usr/local/bin/securepam-manager-entrypoint.sh:ro
     depends_on:
       wazuh-certs-generator:
         condition: service_completed_successfully
@@ -111,14 +112,17 @@ services:
     environment:
       INDEXER_USERNAME: "${WAZUH_INDEXER_USER:-admin}"
       INDEXER_PASSWORD: "${WAZUH_INDEXER_PASSWORD:-SecretPassword}"
+      OPENSEARCH_USERNAME: "kibanaserver"
+      OPENSEARCH_PASSWORD: "${WAZUH_INDEXER_PASSWORD:-SecretPassword}"
       WAZUH_API_URL: "https://wazuh.manager"
-      DASHBOARD_USERNAME: "${WAZUH_USER:-wazuh-wui}"
-      DASHBOARD_PASSWORD: "${WAZUH_PASSWORD:-MyS3cr37P450r.*-}"
+      DASHBOARD_USERNAME: "kibanaserver"
+      DASHBOARD_PASSWORD: "${WAZUH_INDEXER_PASSWORD:-SecretPassword}"
       API_USERNAME: "${WAZUH_USER:-wazuh-wui}"
       API_PASSWORD: "${WAZUH_PASSWORD:-MyS3cr37P450r.*-}"
     volumes:
       - wazuh_dashboard_config:/usr/share/wazuh-dashboard/data/wazuh/config
       - wazuh_certs:/usr/share/wazuh-dashboard/certs:ro
+      - ./infrastructure/wazuh/config/wazuh.dashboard.yml:/usr/share/wazuh-dashboard/config/opensearch_dashboards.yml:ro
     depends_on:
       wazuh-indexer:
         condition: service_healthy

@@ -19,6 +19,7 @@ from app.models.jit_grant import JITGrant
 from app.models.recording import Recording
 from app.models.session import Session, SessionEvent
 from app.services.jit_service import JITService, LIVE_SESSION_STATUSES
+from app.services.notification_service import notify_user, portal_url
 
 _SCHEDULER_LEADER_LOCK_KEY = 732873799
 
@@ -71,6 +72,33 @@ async def reconcile_expired_grants(db: AsyncSession, *, now: Optional[datetime] 
                 "sessions_ended": ended_sessions,
                 "reconciled_by": "lifecycle_scheduler",
             },
+        )
+        await notify_user(
+            db,
+            user_id=grant.user_id,
+            title=f"Privileged Access Expired ({grant.protocol})",
+            message=(
+                f"Your JIT grant for {grant.protocol} access expired at {grant.expires_at.isoformat()} UTC "
+                f"({ended_sessions} active session(s) closed)."
+            ),
+            notification_type="EXPIRATION",
+            severity="INFO",
+            reference_type="jit_grant",
+            reference_id=grant.id,
+            send_email=True,
+            email_subject=f"SecurePAM | Privileged Access Expired ({grant.protocol})",
+            email_body=(
+                "Dear User,\n\n"
+                "Your time-bound privileged access grant in SecurePAM has expired.\n\n"
+                f"Protocol:         {grant.protocol}\n"
+                f"Expired at (UTC): {grant.expires_at.isoformat()}\n"
+                f"Sessions closed:  {ended_sessions}\n\n"
+                f"Submit a new access request if continued access is required:\n{portal_url('/access-requests')}\n\n"
+                "Regards,\n"
+                "SecurePAM Security\n"
+                "Risk-Adaptive Privileged Access Management Platform\n"
+            ),
+            dedup_key=f"jit_expired:{grant.id}",
         )
 
     # 2. Overdue pending approval requests -> EXPIRED.

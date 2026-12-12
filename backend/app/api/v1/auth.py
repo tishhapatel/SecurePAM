@@ -28,7 +28,7 @@ from app.core.security import (
     create_dev_refresh_token,
     verify_password,
 )
-from app.auth.base import TokenIdentity
+from app.auth.base import TokenIdentity, classify_auth_assurance
 from app.models.audit import AuditLog
 from app.models.user import User
 from app.schemas.common import UserInfo
@@ -82,6 +82,7 @@ class WebhookIngestOut(BaseModel):
 class MfaStatusOut(BaseModel):
     mfa_enabled: bool
     managed_by: str
+    assurance_level: str = "PASSWORD_ONLY"
     step_up_enforced: bool
     step_up_max_age_seconds: int
     account_security_url: Optional[str] = None
@@ -297,6 +298,7 @@ async def get_mfa_status(
     return MfaStatusOut(
         mfa_enabled=bool(current_user.mfa_enabled),
         managed_by="keycloak" if not settings.DEV_MODE else "dev_mode",
+        assurance_level=classify_auth_assurance(identity),
         step_up_enforced=bool(settings.KEYCLOAK_ENFORCE_STEP_UP_MFA and not settings.DEV_MODE),
         step_up_max_age_seconds=settings.KEYCLOAK_STEP_UP_MAX_AGE_SECONDS,
         account_security_url=account_url,
@@ -491,9 +493,10 @@ async def receive_keycloak_event(
 
     event_type = str(event.get("type") or "")
     is_totp_state = event_type in ("UPDATE_TOTP", "REMOVE_TOTP")
+    is_email_otp = event_type in ("EMAIL_OTP_SUCCESS", "EMAIL_OTP_FAILURE")
     is_mfa_fail = is_otp_failure(event) or event_type == "SECUREPAM_MFA_FAILURE"
 
-    if not is_totp_state and not is_mfa_fail:
+    if not is_totp_state and not is_email_otp and not is_mfa_fail:
         return WebhookIngestOut(accepted=True, imported=0)
 
     ev_id = audit_event_id(event)
@@ -538,6 +541,18 @@ async def receive_keycloak_event(
         action = "MFA_ENROLLED" if new_mfa_state else "MFA_REMOVED"
         result_str = "SUCCESS"
         severity = "INFO" if new_mfa_state else "HIGH"
+    elif is_email_otp:
+        if event_type == "EMAIL_OTP_SUCCESS":
+            if matched_user is not None and not matched_user.mfa_enabled:
+                matched_user.mfa_enabled = True
+                mfa_updated = True
+            action = "EMAIL_OTP_SUCCESS"
+            result_str = "SUCCESS"
+            severity = "INFO"
+        else:
+            action = "EMAIL_OTP_FAILURE"
+            result_str = "FAILURE"
+            severity = "HIGH"
     else:
         action = "MFA_FAILURE"
         result_str = "FAILURE"
@@ -565,6 +580,32 @@ async def receive_keycloak_event(
             "realm_id": event.get("realmId"),
         },
     )
+    if action in ("EMAIL_OTP_FAILURE", "MFA_FAILURE"):
+        from app.services.notification_service import notify_role_holders, portal_url
+        actor_label = matched_user.username if matched_user else (str(ext_user_id) if ext_user_id else "unknown")
+        await notify_role_holders(
+            db,
+            role_names=("ADMIN", "AUDITOR"),
+            title=f"Security Alert: {action} ({actor_label})",
+            message=f"Authentication verification failure ({event_type}) detected for {actor_label} from {event.get('ipAddress') or client_ip(request)}.",
+            notification_type="SECURITY_ALERT",
+            severity="HIGH",
+            reference_type="authentication",
+            send_email=True,
+            email_subject=f"SecurePAM | Security Alert: Failed OTP Verification ({actor_label})",
+            email_body_builder=(
+                "Dear {display_name},\n\n"
+                "A failed multi-factor verification event was detected by Keycloak.\n\n"
+                f"Event type: {event_type}\n"
+                f"Account:    {actor_label}\n"
+                f"Source IP:  {event.get('ipAddress') or client_ip(request)}\n\n"
+                f"Review security audit logs (authentication required):\n{portal_url('/audit')}\n\n"
+                "Regards,\n"
+                "SecurePAM Security\n"
+                "Risk-Adaptive Privileged Access Management Platform\n"
+            ),
+            dedup_key=f"otp_fail_alert:{actor_label}",
+        )
     await db.commit()
 
     return WebhookIngestOut(
