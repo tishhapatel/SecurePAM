@@ -1,0 +1,51 @@
+{
+  "title": "SecurePAM Approvals & JIT Grants",
+  "uid": "securepam-approvals",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "10s",
+  "panels": [
+    {
+      "id": 1,
+      "type": "bargauge",
+      "title": "Approval Outcomes",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "securepam_approvals_count",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "bargauge",
+      "title": "JIT Grant Lifecycle Counts",
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "securepam_jit_grants_count",
+          "refId": "A"
+        }
+      ]
+    }
+  ]
+}

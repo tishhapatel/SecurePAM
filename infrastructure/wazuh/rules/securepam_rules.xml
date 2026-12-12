@@ -1,0 +1,114 @@
+<!-- Custom Wazuh Detection Rules for SecurePAM (Rules 100100 - 100112) -->
+<group name="securepam,pam,">
+  <rule id="100100" level="3">
+    <decoded_as>securepam-json</decoded_as>
+    <description>SecurePAM SIEM baseline event: $(securepam.action)</description>
+    <group>securepam_audit,</group>
+  </rule>
+
+  <!-- 1. Repeated authentication / MFA failures -->
+  <rule id="100101" level="10" frequency="3" timeframe="300">
+    <if_matched_sid>100100</if_matched_sid>
+    <field name="securepam.action">^AUTH_FAILURE$|^MFA_FAILURE$</field>
+    <description>SecurePAM: Repeated authentication or MFA failures detected for $(securepam.actor)</description>
+    <mitre><id>T1110</id></mitre>
+    <group>authentication_failures,mfa,gdpr_IV_35.7.d,</group>
+  </rule>
+
+  <!-- 2. Unauthorized access attempts -->
+  <rule id="100102" level="7">
+    <if_sid>100100</if_sid>
+    <field name="securepam.action">^ACCESS_DENIED$</field>
+    <description>SecurePAM: Unauthorized RBAC access attempt by $(securepam.actor)</description>
+    <mitre><id>T1078</id></mitre>
+    <group>access_denied,</group>
+  </rule>
+
+  <!-- 3. Self-approval attempts -->
+  <rule id="100103" level="9">
+    <if_sid>100100</if_sid>
+    <field name="securepam.action">^SELF_APPROVAL_BLOCKED$|^APPROVAL_SELF_DENIED$</field>
+    <description>SecurePAM: Policy violation - user $(securepam.actor) attempted self-approval</description>
+    <group>policy_violation,pam_approval,</group>
+  </rule>
+
+  <!-- 4. Expired JIT access attempts -->
+  <rule id="100104" level="7">
+    <if_sid>100100</if_sid>
+    <field name="securepam.action">^JIT_EXPIRED$|^SESSION_EXPIRED_BY_RECONCILER$</field>
+    <description>SecurePAM: Expired JIT grant or enforced timeout on target $(securepam.target_id)</description>
+    <group>jit_expiry,</group>
+  </rule>
+
+  <!-- 5. Unauthorized vault access -->
+  <rule id="100105" level="10">
+    <if_sid>100100</if_sid>
+    <field name="securepam.action">^CREDENTIAL_RETRIEVAL_DENIED$|^CREDENTIAL_RETRIEVAL_FAILED$</field>
+    <description>SecurePAM: Unauthorized or failed OpenBao secret retrieval on $(securepam.target_id)</description>
+    <mitre><id>T1555</id></mitre>
+    <group>vault_security,</group>
+  </rule>
+
+  <!-- 6. Suspicious privileged commands -->
+  <rule id="100106" level="11">
+    <if_sid>100100</if_sid>
+    <field name="securepam.action">^ASSET_ACTIVITY$|^SSH_COMMAND$</field>
+    <match type="pcre2">(rm\s+-rf|chmod\s+777|/etc/shadow|curl\s+.*\|\s*sh|usermod|sudo\s+su|agent_control)</match>
+    <description>SecurePAM: Suspicious privileged command executed by $(securepam.actor)</description>
+    <mitre><id>T1059</id></mitre>
+    <group>privileged_command,</group>
+  </rule>
+
+  <!-- 7. High-risk access requests -->
+  <rule id="100107" level="8">
+    <if_sid>100100</if_sid>
+    <field name="securepam.action">^RISK_EVALUATED$</field>
+    <field name="securepam.severity">^HIGH$|^CRITICAL$</field>
+    <description>SecurePAM: High or Critical risk access request evaluated for $(securepam.actor)</description>
+    <group>high_risk_request,</group>
+  </rule>
+
+  <!-- 8. Gateway authorization failures -->
+  <rule id="100108" level="8">
+    <if_sid>100100</if_sid>
+    <field name="securepam.action">^SESSION_LAUNCH_DENIED$|^SESSION_LAUNCH_FAILED$</field>
+    <description>SecurePAM: Gateway authorization or launch failure for $(securepam.actor)</description>
+    <group>gateway_failure,</group>
+  </rule>
+
+  <!-- 9. Recording integrity failures -->
+  <rule id="100109" level="12">
+    <if_sid>100100</if_sid>
+    <field name="securepam.action">^RECORDING_INTEGRITY_FAILED$|^TRANSCRIPT_INTEGRITY_FAILED$|^RECORDING_FAILED$</field>
+    <description>SecurePAM: CRITICAL session recording failure or SHA-256 integrity mismatch</description>
+    <mitre><id>T1070</id></mitre>
+    <group>recording_integrity,</group>
+  </rule>
+
+  <!-- 10. Repeated destination / SSRF / TLS violations -->
+  <rule id="100110" level="10" frequency="2" timeframe="300">
+    <if_matched_sid>100100</if_matched_sid>
+    <field name="securepam.action">^DESTINATION_DENIED$|^TLS_VALIDATION_FAILED$</field>
+    <description>SecurePAM: Repeated unregistered destination, SSRF, or TLS violation</description>
+    <mitre><id>T1090</id></mitre>
+    <group>ssrf_egress_violation,</group>
+  </rule>
+
+  <!-- 11. Windows privileged process & PowerShell telemetry (Event ID 4688 / 4104) -->
+  <rule id="100111" level="7">
+    <if_group>windows_security|sysmon|powershell</if_group>
+    <match>4688|4104</match>
+    <description>SecurePAM Windows Target: Privileged process creation (4688) or PowerShell script block (4104)</description>
+    <mitre><id>T1059.001</id></mitre>
+    <group>securepam_windows_telemetry,</group>
+  </rule>
+
+  <!-- 12. Linux privileged command & auditd activity -->
+  <rule id="100112" level="7">
+    <if_group>audit|syslog|pam</if_group>
+    <match>EXECVE|sudo:|pam_unix\(sshd:session\)|AGENT_CONTROL</match>
+    <description>SecurePAM Linux Target: Privileged command execution or SSH PAM session activity</description>
+    <mitre><id>T1059.004</id></mitre>
+    <group>securepam_linux_telemetry,</group>
+  </rule>
+</group>

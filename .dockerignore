@@ -1,0 +1,22 @@
+# Root-level .dockerignore (used when build context is project root)
+.git
+.gitignore
+.env
+.env.*
+**/.venv
+**/.venv/**
+backend/.venv
+backend/.venv/**
+**/node_modules
+frontend/node_modules
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
+**/dist
+**/build
+**/coverage
+tools/
+__MACOSX/
+*.docx
+*.zip
+*.md
