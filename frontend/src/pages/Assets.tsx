@@ -137,7 +137,23 @@ export default function Assets() {
   }
 
   function openEdit(asset: Asset) {
-    setForm(asset);
+    setForm({
+      name: asset.name,
+      hostname: asset.hostname,
+      ip_address: asset.ip_address,
+      port: asset.port,
+      protocol: asset.protocol,
+      asset_type: asset.asset_type,
+      environment: asset.environment,
+      criticality: asset.criticality,
+      description: asset.description ?? '',
+      owner: asset.owner ?? '',
+      enabled: asset.enabled,
+      recording_required: asset.recording_required,
+      approval_required: asset.approval_required,
+      jit_required: asset.jit_required,
+      policy_id: asset.policy_id,
+    });
     setFormError(null);
     setEditing(asset);
   }

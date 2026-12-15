@@ -40,6 +40,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.audit import client_ip, write_audit_log
 from app.core.config import settings
 from app.core.deps import PermissionChecker, check_step_up_mfa, get_db
+from app.core.metrics import SESSION_DURATION_SECONDS
 from app.core.security import generate_session_number
 from app.models.access_request import AccessRequest
 from app.models.asset import Asset
@@ -169,19 +170,23 @@ async def _record_ssh_commands_as_activity(
     source_ip: Optional[str],
     tracker: Optional[TranscriptTracker],
 ) -> None:
-    """Persist observed non-masked SSH commands into asset_activities."""
+    """Persist observed non-masked SSH commands into asset_activities and emit MITRE ATT&CK SIEM alerts."""
     if tracker is None:
         return
     events = [ev for ev in tracker.events() if ev.get("input") and not ev.get("masked")]
     if not events:
         return
+    from app.services.ssh_command_analyzer import analyze_ssh_command
+
     try:
         async with async_session_factory() as db:
             actor = await db.get(User, actor_id)
             actor_username = actor.username if actor else None
             now = datetime.now(timezone.utc)
+            suspicious_count = 0
             for ev in events:
                 cmd = str(ev["input"])[:4000]
+                analysis = analyze_ssh_command(cmd)
                 activity = AssetActivity(
                     asset_id=asset_id,
                     session_id=session_id,
@@ -190,16 +195,34 @@ async def _record_ssh_commands_as_activity(
                     activity_type="COMMAND",
                     command=cmd,
                     source_ip=source_ip,
-                    severity="INFO",
+                    severity=analysis.severity,
                     result="SUCCESS",
                     extra={
                         "seq": ev.get("seq"),
                         "source": ev.get("source"),
                         "output_preview": str(ev.get("output") or "")[:500],
+                        "is_suspicious": analysis.is_suspicious,
+                        "mitre_techniques": analysis.mitre_techniques,
+                        "tactics": analysis.tactics,
+                        "matched_rules": analysis.matched_rules,
                     },
                     occurred_at=now,
                 )
                 db.add(activity)
+                if analysis.is_suspicious:
+                    suspicious_count += 1
+                    await write_audit_log(
+                        db,
+                        actor=actor,
+                        action="SSH_COMMAND",
+                        target_type="asset",
+                        target_id=str(asset_id),
+                        session_id=session_id,
+                        source_ip=source_ip,
+                        result="ALERT",
+                        severity=analysis.severity,
+                        metadata=analysis.to_metadata(),
+                    )
             await write_audit_log(
                 db,
                 actor=actor,
@@ -209,8 +232,11 @@ async def _record_ssh_commands_as_activity(
                 session_id=session_id,
                 source_ip=source_ip,
                 result="SUCCESS",
-                severity="INFO",
-                metadata={"command_count": len(events)},
+                severity="HIGH" if suspicious_count else "INFO",
+                metadata={
+                    "command_count": len(events),
+                    "suspicious_command_count": suspicious_count,
+                },
             )
             await db.commit()
     except Exception as exc:
@@ -580,6 +606,10 @@ async def _close_session_in_db(
             if session and session.status not in ("COMPLETED", "FAILED", "EXPIRED", "TERMINATED", "TERMINATING"):
                 session.status = status_val
                 session.end_time = now
+                if session.start_time:
+                    SESSION_DURATION_SECONDS.labels(protocol=session.protocol).observe(
+                        max(0.0, (now - session.start_time).total_seconds())
+                    )
                 if session.recording_id:
                     rec = await db.get(Recording, session.recording_id)
                     # A recording not finalized as COMPLETED (never started, or the
@@ -971,15 +1001,21 @@ async def ssh_terminal_websocket(
                                 g is None
                                 or g.status != "ACTIVE"
                                 or g.revoked_at is not None
+                                or (g.expires_at is not None and g.expires_at <= now_utc)
                                 or ar is None
                                 or ar.status != "ACTIVE"
                             ):
-                                logger.info("JIT grant or access request revoked for session %s", session_id)
+                                logger.info("JIT grant or access request expired/revoked for session %s", session_id)
                                 final_status = "EXPIRED"
-                                final_reason = "JIT_GRANT_REVOKED"
+                                final_reason = "JIT_GRANT_EXPIRED" if (g is not None and g.expires_at is not None and g.expires_at <= now_utc) else "JIT_GRANT_REVOKED"
+                                msg_text = (
+                                    "JIT grant has expired. Session terminating."
+                                    if final_reason == "JIT_GRANT_EXPIRED"
+                                    else "Access authorization has been revoked. Session terminating."
+                                )
                                 try:
                                     await websocket.send_text(
-                                        json.dumps({"type": "error", "message": "Access authorization has been revoked. Session terminating."})
+                                        json.dumps({"type": "error", "message": msg_text})
                                     )
                                 except Exception:
                                     pass

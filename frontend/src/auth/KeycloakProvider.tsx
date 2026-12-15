@@ -44,6 +44,18 @@ function initializeKeycloak(): Promise<{ devMode: boolean; authenticated: boolea
       if (cfg.dev_mode === true) {
         return { devMode: true, authenticated: false };
       }
+      // Keycloak client redirectUris authorize http://localhost/* (not http://127.0.0.1/*);
+      // canonicalize loopback host before check-sso so direct 127.0.0.1 visits never error.
+      if (
+        typeof window !== 'undefined' &&
+        window.location.hostname === '127.0.0.1' &&
+        (window.location.port === '' || window.location.port === '80')
+      ) {
+        window.location.replace(
+          `http://localhost${window.location.pathname}${window.location.search}${window.location.hash}`
+        );
+        return { devMode: false, authenticated: false };
+      }
       configureKeycloak(cfg);
       const authenticated = await keycloak.init({
         onLoad: 'check-sso',

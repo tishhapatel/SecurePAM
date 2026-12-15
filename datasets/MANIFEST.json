@@ -1,0 +1,104 @@
+{
+  "downloaded_at_utc": "2026-12-14T18:45:50Z",
+  "datasets": {
+    "atomic_red_team_linux": {
+      "name": "Red Canary Atomic Red Team (MITRE ATT&CK Linux Techniques)",
+      "license": "Apache-2.0",
+      "repository": "https://github.com/redcanaryco/atomic-red-team",
+      "files": [
+        {
+          "path": "datasets/atomic-red-team/T1003.008.yaml",
+          "source_url": "https://raw.githubusercontent.com/redcanaryco/atomic-red-team/master/atomics/T1003.008/T1003.008.yaml",
+          "bytes": 3249,
+          "sha256": "1ffdbc515bca1ab79da13ca66fadc28a3bddce789eba7181f005c19970534ae9"
+        },
+        {
+          "path": "datasets/atomic-red-team/T1548.001.yaml",
+          "source_url": "https://raw.githubusercontent.com/redcanaryco/atomic-red-team/master/atomics/T1548.001/T1548.001.yaml",
+          "bytes": 5937,
+          "sha256": "7293e124172dc6ebe02e24fc2f6d022c59a1484443e08433ef338a3231a537df"
+        },
+        {
+          "path": "datasets/atomic-red-team/T1548.003.yaml",
+          "source_url": "https://raw.githubusercontent.com/redcanaryco/atomic-red-team/master/atomics/T1548.003/T1548.003.yaml",
+          "bytes": 3606,
+          "sha256": "50ebd910568df8766dfd7b1d0506c7e3b9564b6418743e56990333c4e0529441"
+        },
+        {
+          "path": "datasets/atomic-red-team/T1098.004.yaml",
+          "source_url": "https://raw.githubusercontent.com/redcanaryco/atomic-red-team/master/atomics/T1098.004/T1098.004.yaml",
+          "bytes": 757,
+          "sha256": "a5cb55ee0288d0d752397f115bb6c836ba06bd4588ea0462b4ece1b079836cb0"
+        },
+        {
+          "path": "datasets/atomic-red-team/T1070.003.yaml",
+          "source_url": "https://raw.githubusercontent.com/redcanaryco/atomic-red-team/master/atomics/T1070.003/T1070.003.yaml",
+          "bytes": 6809,
+          "sha256": "56534665c9e374a2a3094b9b7092d0149e84a1131e0d197b9a48aa9f3a131394"
+        },
+        {
+          "path": "datasets/atomic-red-team/T1070.004.yaml",
+          "source_url": "https://raw.githubusercontent.com/redcanaryco/atomic-red-team/master/atomics/T1070.004/T1070.004.yaml",
+          "bytes": 8814,
+          "sha256": "534149f33c0bb85caa1bf2b1185109a87925bef66228aa27c6ef6ca3ff8f8183"
+        },
+        {
+          "path": "datasets/atomic-red-team/T1059.004.yaml",
+          "source_url": "https://raw.githubusercontent.com/redcanaryco/atomic-red-team/master/atomics/T1059.004/T1059.004.yaml",
+          "bytes": 12923,
+          "sha256": "2a26f69f3fdcf6f3f2135d4405a184cfd365ed662c42f71fd4a1aa978b018021"
+        },
+        {
+          "path": "datasets/atomic-red-team/T1053.003.yaml",
+          "source_url": "https://raw.githubusercontent.com/redcanaryco/atomic-red-team/master/atomics/T1053.003/T1053.003.yaml",
+          "bytes": 3772,
+          "sha256": "4d80d0dfea7d7297aa32bd4a1937cbece61c96a77c28f7a22f8a3c529770319c"
+        },
+        {
+          "path": "datasets/atomic-red-team/T1136.001.yaml",
+          "source_url": "https://raw.githubusercontent.com/redcanaryco/atomic-red-team/master/atomics/T1136.001/T1136.001.yaml",
+          "bytes": 7581,
+          "sha256": "397dee40e2822730f97e9a5e9048ce22139e2d600bb11d5eb04e4375dc258cdc"
+        },
+        {
+          "path": "datasets/atomic-red-team/T1543.002.yaml",
+          "source_url": "https://raw.githubusercontent.com/redcanaryco/atomic-red-team/master/atomics/T1543.002/T1543.002.yaml",
+          "bytes": 10749,
+          "sha256": "41d9b564287af811c0ab00435f85c24283407c65ad4f9d1b3489c5de2d31548a"
+        }
+      ]
+    },
+    "loghub_auth": {
+      "name": "LogPAI Loghub (OpenSSH & Linux PAM Real Server Logs)",
+      "license": "MIT",
+      "repository": "https://github.com/logpai/loghub",
+      "citation": "Jieming Zhu, Shilin He, Pinjia He, Jinyang Liu, Michael R. Lyu. Loghub: A Large Collection of System Log Datasets for AI-driven Log Analytics. IEEE ISSRE, 2023.",
+      "files": [
+        {
+          "path": "datasets/loghub/OpenSSH_2k.log",
+          "source_url": "https://raw.githubusercontent.com/logpai/loghub/master/OpenSSH/OpenSSH_2k.log",
+          "bytes": 225216,
+          "sha256": "1e4912727fa88245113d41b16a0cd25ceadba7f931e1c406542885b91254264f"
+        },
+        {
+          "path": "datasets/loghub/OpenSSH_2k.log_structured.csv",
+          "source_url": "https://raw.githubusercontent.com/logpai/loghub/master/OpenSSH/OpenSSH_2k.log_structured.csv",
+          "bytes": 357677,
+          "sha256": "c0996a11545f4b94b435993760afa441a9e373f7bfc9e787afdb8e62f65acb4f"
+        },
+        {
+          "path": "datasets/loghub/Linux_2k.log",
+          "source_url": "https://raw.githubusercontent.com/logpai/loghub/master/Linux/Linux_2k.log",
+          "bytes": 216485,
+          "sha256": "b3e20bc1afe732ab1bf3ed1de4bf9c809e4194e02f7dea911d918e5342e8e173"
+        },
+        {
+          "path": "datasets/loghub/Linux_2k.log_structured.csv",
+          "source_url": "https://raw.githubusercontent.com/logpai/loghub/master/Linux/Linux_2k.log_structured.csv",
+          "bytes": 327804,
+          "sha256": "7c86d7b0ecb961a25f00d9475a154df97613b9974f31ce142a146caa2017c71e"
+        }
+      ]
+    }
+  }
+}

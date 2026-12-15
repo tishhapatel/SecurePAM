@@ -15,6 +15,12 @@ os.environ.setdefault(
     "DATABASE_URL",
     "postgresql+asyncpg://securepam:securepam_dev_password@localhost:5432/securepam_test",
 )
+_db_url_check = os.environ["DATABASE_URL"].split("?", 1)[0].rstrip("/")
+if not (_db_url_check.endswith("_test") or _db_url_check.startswith("sqlite")):
+    raise RuntimeError(
+        f"Refusing to run destructive pytest fixtures against non-test database: {_db_url_check.rsplit('/', 1)[-1]!r}. "
+        "Override DATABASE_URL to a dedicated '*_test' database (e.g. .../securepam_test)."
+    )
 os.environ.setdefault("REDIS_URL", "redis://localhost:6379/0")
 os.environ["DEV_MODE"] = "true"
 os.environ["ENVIRONMENT"] = "test"

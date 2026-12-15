@@ -42,7 +42,7 @@
       },
       "targets": [
         {
-          "expr": "sum(rate(http_requests_total{status=~\"5..\"}[5m]))",
+          "expr": "sum(rate(http_requests_total{status=~\"5..\"}[5m])) or ((up{job=\"securepam-backend\"} == 1) * 0)",
           "refId": "A"
         }
       ]

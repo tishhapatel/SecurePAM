@@ -374,7 +374,7 @@ async def web_session_ws(
     except (IsolationError, asyncio.TimeoutError, OSError, WebSocketDisconnect, json.JSONDecodeError) as exc:
         final_status = "FAILED"
         final_reason = exc.code if isinstance(exc, IsolationError) else "VNC_RELAY_FAILED"
-        logger.warning("web relay failed session=%s reason=%s", session_id, final_reason)
+        logger.warning("web relay failed session=%s reason=%s exc=%r", session_id, final_reason, exc, exc_info=True)
     finally:
         with CancelScope(shield=True):
             for t in tasks:

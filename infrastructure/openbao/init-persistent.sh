@@ -11,8 +11,9 @@
 
 set -eu
 
-BAO_ADDR="${BAO_ADDR:-http://openbao:8200}"
-export BAO_ADDR
+BAO_ADDR="${BAO_ADDR:-https://openbao:8200}"
+BAO_CACERT="${BAO_CACERT:-/etc/ssl/securepam/ca.crt}"
+export BAO_ADDR BAO_CACERT
 INIT_FILE="/openbao/runtime/init-keys.json"
 
 echo "Waiting for persistent OpenBao listener at ${BAO_ADDR}..."
@@ -72,6 +73,17 @@ if [ "$IS_SEALED" = "true" ]; then
   fi
 fi
 
+# Wait for single-node Raft leader election to become active before writing policies/tokens.
+j=0
+while [ "$j" -lt 30 ]; do
+  STANDBY="$(bao status -format=json 2>/dev/null | tr -d ' \n\r' | sed -n 's/.*"is_self":true.*//p; s/.*"standby":\([a-z]*\).*/\1/p')"
+  if [ "$STANDBY" = "false" ]; then
+    break
+  fi
+  j=$((j + 1))
+  sleep 1
+done
+
 # Authenticate briefly using the bootstrap root token only if needed to apply policies / issue tokens.
 ROOT_TOKEN=""
 if [ -s "$INIT_FILE" ]; then
@@ -87,7 +99,10 @@ if [ -n "$ROOT_TOKEN" ]; then
 
   bao policy write securepam-read /openbao/policies/securepam-read.hcl
   bao policy write securepam-writer /openbao/policies/securepam-writer.hcl
+  bao policy write securepam-lab-read /openbao/policies/securepam-lab-read.hcl
+  bao policy write securepam-lab-writer /openbao/policies/securepam-lab-writer.hcl
 
+  # OpenBao 2.7 configures file audit declaratively in bao-local.hcl; fallback safely only if API-enabled.
   if ! bao audit list -format=json 2>/dev/null | grep -q '"file/"'; then
     bao audit enable file file_path=/openbao/logs/audit.log >/dev/null 2>&1 || true
   fi
@@ -101,16 +116,18 @@ if [ -n "$ROOT_TOKEN" ]; then
       >/dev/null
   fi
 
-  # Renew or issue scoped non-root identities if missing or expired.
+  # Renew or issue scoped non-root identities if missing, expired, or lacking lab policies.
   NEED_APP=1
   if [ -s /openbao/runtime/app-token ]; then
-    if BAO_TOKEN="$(cat /openbao/runtime/app-token)" bao token lookup >/dev/null 2>&1; then
+    APP_LOOKUP="$(BAO_TOKEN="$(cat /openbao/runtime/app-token)" bao token lookup -format=json 2>/dev/null || true)"
+    if printf '%s' "$APP_LOOKUP" | grep -q '"securepam-lab-read"'; then
       NEED_APP=0
     fi
   fi
   if [ "$NEED_APP" -eq 1 ]; then
     bao token create \
       -policy=securepam-read \
+      -policy=securepam-lab-read \
       -no-default-policy \
       -orphan \
       -ttl=720h \
@@ -121,13 +138,15 @@ if [ -n "$ROOT_TOKEN" ]; then
 
   NEED_WRITER=1
   if [ -s /openbao/runtime/writer-token ]; then
-    if BAO_TOKEN="$(cat /openbao/runtime/writer-token)" bao token lookup >/dev/null 2>&1; then
+    WRITER_LOOKUP="$(BAO_TOKEN="$(cat /openbao/runtime/writer-token)" bao token lookup -format=json 2>/dev/null || true)"
+    if printf '%s' "$WRITER_LOOKUP" | grep -q '"securepam-lab-writer"'; then
       NEED_WRITER=0
     fi
   fi
   if [ "$NEED_WRITER" -eq 1 ]; then
     bao token create \
       -policy=securepam-writer \
+      -policy=securepam-lab-writer \
       -no-default-policy \
       -orphan \
       -ttl=720h \

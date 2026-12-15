@@ -17,23 +17,27 @@ services:
     image: postgres:16-alpine
     container_name: securepam-keycloak-postgres
     profiles: ["lab", "identity", "identity-vault", "full"]
+    restart: unless-stopped
     environment:
       POSTGRES_DB: keycloak
       POSTGRES_USER: keycloak
       POSTGRES_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?Set KEYCLOAK_DB_PASSWORD in .env}
     volumes:
       - keycloak_postgres_data:/var/lib/postgresql/data
+    stop_grace_period: 60s
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U keycloak -d keycloak"]
       interval: 5s
       timeout: 5s
-      retries: 10
+      retries: 18
+      start_period: 90s
     networks:
       - securepam-net
 
   postgres:
     image: postgres:16-alpine
     container_name: securepam-postgres
+    restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-securepam}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-securepam_dev_password}
@@ -43,17 +47,20 @@ services:
       - "127.0.0.1:5433:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+    stop_grace_period: 60s
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-securepam}"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-securepam} -d ${POSTGRES_DB:-securepam}"]
       interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 18
+      start_period: 90s
     networks:
       - securepam-net
 
   redis:
     image: redis:7-alpine
     container_name: securepam-redis
+    restart: unless-stopped
     command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:-securepam_redis_dev}"]
     ports:
       # Loopback only: holds rate-limit and one-time ticket state.
@@ -64,7 +71,8 @@ services:
       test: ["CMD-SHELL", "redis-cli -a \"${REDIS_PASSWORD:-securepam_redis_dev}\" ping | grep -q PONG"]
       interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 12
+      start_period: 30s
     networks:
       - securepam-net
 
@@ -73,12 +81,14 @@ services:
       context: .
       dockerfile: backend/Dockerfile
     container_name: securepam-backend
+    restart: unless-stopped
     env_file:
       - .env
     environment:
       - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-securepam}:${POSTGRES_PASSWORD:-securepam_dev_password}@postgres:5432/${POSTGRES_DB:-securepam}
       - REDIS_URL=redis://:${REDIS_PASSWORD:-securepam_redis_dev}@redis:6379/0
-      - OPENBAO_ADDR=http://openbao:8200
+      - OPENBAO_ADDR=https://openbao:8200
+      - OPENBAO_CA_CERT=/etc/ssl/securepam/ca.crt
       - SIEM_EVENT_LOG_PATH=${SIEM_EVENT_LOG_PATH:-/data/logs/securepam-siem.json}
       - KEYCLOAK_MFA_SYNC_ENABLED=${KEYCLOAK_MFA_SYNC_ENABLED:-true}
       - SECUREPAM_KNOWN_HOSTS_PATH=/data/ssh/known_hosts
@@ -90,7 +100,7 @@ services:
       - WAZUH_INDEXER_USER=${WAZUH_INDEXER_USER:-}
       - WAZUH_INDEXER_PASSWORD=${WAZUH_INDEXER_PASSWORD:-}
     ports:
-      - "${BACKEND_PORT:-8001}:8000"
+      - "127.0.0.1:${BACKEND_PORT:-8001}:8000"
     volumes:
       - ./backend:/app
       - recording_data:/data/recordings
@@ -98,6 +108,7 @@ services:
       - openbao_runtime:/run/openbao:ro
       - ssh_known_hosts:/data/ssh:ro
       - ./infrastructure/browser-isolation/.isolation_token:/run/secrets/isolation_token:ro
+      - ./infrastructure/certs/ca.crt:/etc/ssl/securepam/ca.crt:ro
     command:
       - sh
       - -c
@@ -112,12 +123,13 @@ services:
         if [ -s /run/openbao/app-token ]; then
           export OPENBAO_TOKEN="$$(cat /run/openbao/app-token)"
           export SECRET_PROVIDER=openbao
-          export OPENBAO_ADDR=http://openbao:8200
+          export OPENBAO_ADDR=https://openbao:8200
+          export OPENBAO_CA_CERT=/etc/ssl/securepam/ca.crt
         fi
         if [ -s /run/openbao/writer-token ]; then
           export OPENBAO_WRITER_TOKEN="$$(cat /run/openbao/writer-token)"
         fi
-        alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+        alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000
     depends_on:
       postgres:
         condition: service_healthy
@@ -127,7 +139,8 @@ services:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
       interval: 10s
       timeout: 5s
-      retries: 5
+      retries: 6
+      start_period: 90s
     networks:
       - securepam-net
       - ssh-lab-net
@@ -136,18 +149,18 @@ services:
     build:
       context: ./frontend
       dockerfile: Dockerfile
+      target: production
     container_name: securepam-frontend
+    restart: unless-stopped
     ports:
-      - "3002:3000"
-    volumes:
-      - ./frontend/src:/app/src
-      - ./frontend/public:/app/public
-      - ./frontend/index.html:/app/index.html
-    environment:
-      - VITE_API_URL=http://localhost:8001
-      - VITE_APP_NAME=SecurePAM
+      - "127.0.0.1:3002:3000"
     depends_on:
       - backend
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:3000/ || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
     networks:
       - securepam-net
 
@@ -159,6 +172,7 @@ services:
     image: quay.io/keycloak/keycloak:24.0
     container_name: securepam-keycloak
     profiles: ["lab", "identity", "identity-vault", "full"]
+    restart: unless-stopped
 
     environment:
       KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN_USER:-admin}
@@ -171,6 +185,8 @@ services:
       KC_HOSTNAME_PORT: "8080"
       KC_HTTP_ENABLED: "true"
       KC_HOSTNAME_STRICT: "false"
+      KC_HOSTNAME_STRICT_HTTPS: "false"
+      JAVA_OPTS_APPEND: "-Xms256m -Xmx768m"
     command: start-dev
     ports:
       - "127.0.0.1:8080:8080"
@@ -181,8 +197,8 @@ services:
       test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /realms/securepam HTTP/1.0\r\nHost: localhost\r\n\r\n' >&3 && grep -q '200 OK' <&3"]
       interval: 10s
       timeout: 5s
-      retries: 12
-      start_period: 25s
+      retries: 20
+      start_period: 120s
 
     networks:
       - securepam-net
@@ -191,6 +207,7 @@ services:
     image: guacamole/guacd:1.5.5
     container_name: securepam-guacd
     profiles: ["lab", "remote-access", "full"]
+    restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "nc -z 127.0.0.1 4822 || exit 1"]
       interval: 10s
@@ -203,6 +220,7 @@ services:
     image: guacamole/guacamole:1.5.5
     container_name: securepam-guacamole
     profiles: ["lab", "remote-access", "full"]
+    restart: unless-stopped
     environment:
       GUACD_HOSTNAME: guacd
       GUACD_PORT: 4822
@@ -217,6 +235,12 @@ services:
     depends_on:
       - guacd
       - postgres
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/guacamole/ >/dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
     networks:
       - securepam-net
 
@@ -226,8 +250,10 @@ services:
     image: openbao/openbao:2.7.1
     container_name: securepam-openbao
     profiles: ["lab", "identity-vault", "vault", "full"]
+    restart: unless-stopped
     environment:
-      BAO_ADDR: http://127.0.0.1:8200
+      BAO_ADDR: https://127.0.0.1:8200
+      BAO_CACERT: /etc/ssl/securepam/ca.crt
     command: ["server", "-config=/openbao/config/bao-local.hcl"]
     cap_add:
       - IPC_LOCK
@@ -236,14 +262,16 @@ services:
       - "127.0.0.1:8200:8200"
     volumes:
       - ./infrastructure/openbao/bao-local.hcl:/openbao/config/bao-local.hcl:ro
+      - ./infrastructure/openbao/tls:/openbao/tls:ro
+      - ./infrastructure/certs/ca.crt:/etc/ssl/securepam/ca.crt:ro
       - openbao_data:/openbao/file
       - openbao_logs:/openbao/logs
     healthcheck:
-      test: ["CMD-SHELL", "bao status -address=http://127.0.0.1:8200 >/dev/null 2>&1; rc=$$?; [ $$rc -eq 0 ] || [ $$rc -eq 2 ]"]
+      test: ["CMD-SHELL", "bao status -address=https://127.0.0.1:8200 -ca-cert=/etc/ssl/securepam/ca.crt >/dev/null 2>&1; rc=$$?; [ $$rc -eq 0 ] || [ $$rc -eq 2 ]"]
       interval: 5s
       timeout: 5s
-      retries: 12
-      start_period: 5s
+      retries: 15
+      start_period: 30s
     networks:
       securepam-net:
         aliases:
@@ -254,12 +282,14 @@ services:
     container_name: securepam-openbao-init
     profiles: ["lab", "identity-vault", "vault", "full"]
     environment:
-      BAO_ADDR: http://openbao:8200
+      BAO_ADDR: https://openbao:8200
+      BAO_CACERT: /etc/ssl/securepam/ca.crt
       OPENBAO_UNSEAL_KEY_1: ${OPENBAO_UNSEAL_KEY_1:-}
       OPENBAO_UNSEAL_KEY_2: ${OPENBAO_UNSEAL_KEY_2:-}
     volumes:
       - ./infrastructure/openbao/policies:/openbao/policies:ro
       - ./infrastructure/openbao/init-persistent.sh:/openbao/init-persistent.sh:ro
+      - ./infrastructure/certs/ca.crt:/etc/ssl/securepam/ca.crt:ro
       - openbao_runtime:/openbao/runtime
       - openbao_logs:/openbao/logs
     user: "0:0"
@@ -279,8 +309,9 @@ services:
     image: prom/prometheus:v2.51.0
     container_name: securepam-prometheus
     profiles: ["monitoring", "observability", "full"]
+    restart: unless-stopped
     ports:
-      - "9091:9090"
+      - "127.0.0.1:${PROMETHEUS_PORT:-19090}:9090"
     volumes:
       - ./infrastructure/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./infrastructure/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
@@ -297,10 +328,16 @@ services:
     image: grafana/grafana:10.4.0
     container_name: securepam-grafana
     profiles: ["monitoring", "observability", "full"]
+    restart: unless-stopped
     environment:
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_DATABASE_WAL: "true"
+      GF_DATABASE_SQLITE_BUSY_TIMEOUT: 30000
+      GF_DATABASE_MAX_OPEN_CONNS: 1
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
     ports:
-      - "3003:3000"
+      - "127.0.0.1:3003:3000"
     volumes:
       - grafana_data:/var/lib/grafana
       - ./infrastructure/grafana/provisioning:/etc/grafana/provisioning:ro
@@ -310,7 +347,8 @@ services:
       test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:3000/api/health || exit 1"]
       interval: 10s
       timeout: 5s
-      retries: 6
+      retries: 12
+      start_period: 120s
     networks:
       - securepam-net
 
@@ -330,6 +368,88 @@ services:
       ssh-lab-net:
         ipv4_address: 172.29.0.10
 
+  linux-prod:
+    build:
+      context: ./infrastructure/linux-target
+      dockerfile: Dockerfile
+    container_name: securepam-linux-prod
+    hostname: securepam-linux-prod
+    profiles: ["lab", "remote-access", "full"]
+    restart: unless-stopped
+    environment:
+      TARGET_USER: ${LINUX_PROD_USER:-pamprod}
+      TARGET_PASSWORD: ${LINUX_PROD_PASSWORD:?Set LINUX_PROD_PASSWORD in .env}
+      TARGET_HOSTNAME: securepam-linux-prod
+      TARGET_IP: 172.29.0.11
+      TARGET_SUDO: "true"
+      WAZUH_MANAGER_HOST: wazuh.manager
+    volumes:
+      - linux_prod_host_keys:/etc/ssh/host_keys
+      - linux_prod_wazuh_keys:/var/ossec/etc
+      - ssh_known_hosts:/shared_known_hosts
+    networks:
+      ssh-lab-net:
+        ipv4_address: 172.29.0.11
+      wazuh-agent-net:
+
+  linux-dev:
+    build:
+      context: ./infrastructure/linux-target
+      dockerfile: Dockerfile
+    container_name: securepam-linux-dev
+    hostname: securepam-linux-dev
+    profiles: ["lab", "remote-access", "full"]
+    restart: unless-stopped
+    environment:
+      TARGET_USER: ${LINUX_DEV_USER:-pamdev}
+      TARGET_PASSWORD: ${LINUX_DEV_PASSWORD:?Set LINUX_DEV_PASSWORD in .env}
+      TARGET_HOSTNAME: securepam-linux-dev
+      TARGET_IP: 172.29.0.12
+      TARGET_SUDO: "false"
+      WAZUH_MANAGER_HOST: wazuh.manager
+    volumes:
+      - linux_dev_host_keys:/etc/ssh/host_keys
+      - linux_dev_wazuh_keys:/var/ossec/etc
+      - ssh_known_hosts:/shared_known_hosts
+    networks:
+      ssh-lab-net:
+        ipv4_address: 172.29.0.12
+      wazuh-agent-net:
+
+  internal-admin-portal:
+    build:
+      context: ./infrastructure/internal-apps
+      dockerfile: Dockerfile
+    container_name: securepam-internal-admin-portal
+    hostname: internal-admin-portal
+    profiles: ["lab", "web-access", "full"]
+    restart: unless-stopped
+    environment:
+      APP_MODE: admin
+      APP_PORT: "8080"
+      APP_USER: ${ADMIN_PORTAL_USER:-portaladmin}
+      APP_PASSWORD: ${ADMIN_PORTAL_PASSWORD:?Set ADMIN_PORTAL_PASSWORD in .env}
+      SESSION_SIGNING_KEY: ${ADMIN_PORTAL_SIGNING_KEY:?Set ADMIN_PORTAL_SIGNING_KEY in .env}
+    networks:
+      - securepam-net
+
+  sensitive-finance-portal:
+    build:
+      context: ./infrastructure/internal-apps
+      dockerfile: Dockerfile
+    container_name: securepam-sensitive-finance-portal
+    hostname: sensitive-finance-portal
+    profiles: ["lab", "web-access", "full"]
+    restart: unless-stopped
+    environment:
+      APP_MODE: finance
+      APP_PORT: "8080"
+      APP_USER: ${FINANCE_PORTAL_USER:-financeuser}
+      APP_PASSWORD: ${FINANCE_PORTAL_PASSWORD:?Set FINANCE_PORTAL_PASSWORD in .env}
+      SESSION_SIGNING_KEY: ${FINANCE_PORTAL_SIGNING_KEY:?Set FINANCE_PORTAL_SIGNING_KEY in .env}
+    networks:
+      - securepam-net
+
   # ---------------------------------------------------------------------------
   # Browser Isolation (Phase 7 — shared recording volume for MP4 capture)
   # ---------------------------------------------------------------------------
@@ -339,6 +459,7 @@ services:
       dockerfile: Dockerfile
     container_name: securepam-browser-isolation
     profiles: ["lab", "web-access", "full"]
+    restart: unless-stopped
     init: true
     read_only: true
     user: "1000:1000"
@@ -359,7 +480,6 @@ services:
       - recording_data:/recordings
     ports:
       - "127.0.0.1:6090:6090"
-      - "127.0.0.1:5910-5917:5910-5917"
     healthcheck:
       test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:6090/health', timeout=2)\""]
       interval: 10s
@@ -376,10 +496,13 @@ services:
     image: nginx:1.27-alpine
     container_name: securepam-nginx
     profiles: ["proxy", "web-access", "full"]
+    restart: unless-stopped
     ports:
       - "127.0.0.1:${NGINX_HTTP_PORT:-80}:80"
+      - "127.0.0.1:${NGINX_HTTPS_PORT:-443}:443"
     volumes:
       - ./infrastructure/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./infrastructure/nginx/tls:/etc/nginx/tls:ro
     depends_on:
       - backend
       - frontend
@@ -403,9 +526,15 @@ volumes:
   keycloak_postgres_data:
   siem_logs:
   ssh_known_hosts:
+  linux_prod_host_keys:
+  linux_prod_wazuh_keys:
+  linux_dev_host_keys:
+  linux_dev_wazuh_keys:
 
 networks:
   securepam-net:
+    driver: bridge
+  wazuh-agent-net:
     driver: bridge
   ssh-lab-net:
     driver: bridge

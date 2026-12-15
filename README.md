@@ -1,43 +1,170 @@
-# SecurePAM
+# SecurePAM — Zero-Trust & Risk-Adaptive Privileged Access Management Platform
 
-Risk-Adaptive Privileged Access Management platform. Controls privileged
-access to Windows/Linux servers (RDP/SSH) and internal web applications,
-through: authenticate → authorize → evaluate risk → approve if required →
-grant JIT access → retrieve credentials → establish a monitored/recorded
-session → revoke on expiry → audit everything.
+**SecurePAM** is a full-stack, production-hardened Privileged Access Management (PAM) platform engineered to broker, evaluate, authorize, record, and audit privileged access to **Linux/Windows servers (SSH / RDP)** and **internal web applications (Standard Proxy / Isolated Browser)** without exposing target credentials to end users.
 
-**Current phase: 4 (the core PAM decision engine).** Login, RBAC, Assets/
-Applications/Policies CRUD, and now the full Access Request → Policy
-Evaluation → Explainable Risk → Approval → JIT workflow exist and are
-tested end-to-end against real PostgreSQL. OpenBao/Vault, Keycloak,
-Guacamole/SSH/web gateways, and the Risk/Policy engines' own UI (beyond
-what the request detail page shows) are not built yet — see [Status](#status).
+Every privileged request flows through an end-to-end Zero-Trust lifecycle:
+**Authenticate (Keycloak OIDC + MFA) -> Authorize (Database RBAC) -> Evaluate Policy & Risk -> Manager Approval (No Self-Approval) -> Time-Bound JIT Grant -> OpenBao TLS Credential Injection -> Monitored & Recorded Gateway Session -> Automatic Revocation on Expiry -> SIEM (Wazuh) & Observability (Prometheus + Grafana).**
+
+---
+
+## What SecurePAM Is Capable Of
+
+* **Identity, SSO & Multi-Factor Authentication (Keycloak `24.0` Production Mode)**:
+  * Enforces real RS256 OIDC/JWT validation (`DEV_MODE=false`) with custom Keycloak SPIs (`securepam-email-otp` and `securepam-otp-audit` pre-baked in `securepam-keycloak-mfa-audit:24.0`).
+  * Supports TOTP (`CONFIGURE_TOTP`), Email OTP (via SMTP), and continuous Keycloak MFA failure synchronization into SecurePAM audit logs.
+  * Strict separation of Identity vs. Authorization: JWT token role claims are never blindly trusted; authorization is enforced server-side from PostgreSQL RBAC tables (`ADMIN`, `OPERATOR`, `APPROVER`, `AUDITOR`, `VIEWER`) with self-approval blocked (`HTTP 403`).
+* **Risk-Adaptive Policy Engine & Just-In-Time (JIT) Access**:
+  * Dynamic, explainable risk scoring across target criticality, environment (`PRODUCTION` / `DEVELOPMENT`), role, schedule, and duration.
+  * Time-bound JIT grants with background enforcement (`jit_auth_monitor`) that forcibly terminates live SSH, HTTP proxy, and Isolated Browser sessions immediately upon grant expiration or revocation.
+* **Persistent Secrets Vault over TLS (OpenBao `2.7.1`)**:
+  * File-backed Raft storage with internal-CA TLS (`https://openbao:8200`), Shamir auto-unseal (`openbao-init`), least-privilege scoped application/writer tokens, and full vault audit logging (`audit.log`).
+  * Target passwords are retrieved server-side and injected into sessions — never sent to the browser frontend.
+* **Real Linux SSH Gateway + Session Recording**:
+  * Interactive browser terminal (`xterm.js` over authenticated one-time-ticket WebSockets) connecting to real OpenSSH targets (`securepam-linux-prod`, `securepam-linux-dev`) with strict pinned `known_hosts` verification (no host-key validation bypass).
+  * Full session transcript capture and playback in the Recording Center, plus verified upstream `sshd` termination on expiry.
+* **Internal Web Application Gateways (Standard Proxy & Isolated Browser)**:
+  * **Standard Web Proxy** (`Internal Administration Portal`): Server-side SSRF-protected HTTP relay enforcing ticket auth, upload/download/clipboard controls, and instant post-expiry rejection (`HTTP 403`).
+  * **Isolated Browser Runtime** (`Sensitive Finance Portal`): Dedicated per-session sandboxed Chromium + Xvfb + noVNC (`securepam-browser-isolation`, raw VNC ports never published to host) enforcing URL scope, download/upload/clipboard restrictions, live FFmpeg MP4 video recording + browser playback, and clean process teardown on expiry.
+* **Apache Guacamole RDP Gateway**:
+  * Pre-wired `securepam-guacd` (`4822`) + `securepam-guacamole` (`8081`) with `RDP_IGNORE_CERT=false` and helper script (`scripts/windows-target-setup.ps1`) for authorized Windows Pro/Enterprise/Server RDP targets with NLA.
+* **Full SIEM & Observability Stack**:
+  * **Wazuh `4.9.2` (Indexer + Manager + Dashboard HTTPS `:5601`)**: Custom JSON decoders & detection rules (`100100–100120`) ingesting `/data/logs/securepam-siem.json` alongside active Linux endpoint agents (`securepam-linux-prod` & `securepam-linux-dev`).
+  * **Prometheus + Grafana (`:3003`)**: Live FastAPI `/metrics` scraping powering 8 provisioned dashboards (HTTP requests, P95 latency, active/total sessions & JIT grants, risk score trends, recordings, and service health).
+* **Production-Hardened Deployment**:
+  * Compiled static React/Vite SPA served by `nginx:1.27-alpine` behind a TLS-enabled NGINX gateway (`:80` + `:443`, `X-Frame-Options: SAMEORIGIN`, loopback-only host bindings, `RATE_LIMIT_PER_MINUTE=300` / `RATE_LIMIT_AUTH_PER_MINUTE=10`).
+  * Headless FastAPI backend (`ENVIRONMENT=production`, `DEBUG=false`, no `--reload`) with zero local password hashes (`users.hashed_password = NULL`).
+
+---
+
+## What This Project Includes
+
+| Component / Path | Description |
+| :--- | :--- |
+| `backend/` | Async FastAPI control plane, SQLAlchemy 2.0 + Alembic migrations, OIDC validator, RBAC, Risk/Policy engine, SSH/RDP/Web/Isolated-Browser gateways, OpenBao TLS client, Prometheus metrics, and `pytest` suites (with fail-closed `*_test` DB guard in `backend/tests/conftest.py`). |
+| `frontend/` | React 18 + TypeScript + Tailwind CSS + Vite SPA (16 authenticated pages: Dashboard, Risk Center, Access Requests, Approvals, Sessions, Assets, Applications, Vault References, Recordings, Audit Logs, Policies, Users, Roles, Settings), production multi-stage `Dockerfile` + `nginx.conf`, ESLint + Vitest suite (`85` tests). |
+| `policy-engine/` | Standalone risk-adaptive policy rules and evaluation engine modules. |
+| `keycloak-extension/` | Custom Java SPI JAR (`securepam-email-otp` authenticator & `securepam-otp-audit` event listener) built into `securepam-keycloak-mfa-audit:24.0`. |
+| `infrastructure/` | Full Docker & config infrastructure: `nginx/` (HTTP+HTTPS reverse proxy), `openbao/` (persistent Raft TLS HCL + auto-unseal scripts), `keycloak/` (custom SPI Dockerfile + realm template), `browser-isolation/` (Chromium + Xvfb + FFmpeg MP4 daemon), `lab-targets/` (`linux-prod`, `linux-dev` OpenSSH + Wazuh agents, `internal-admin-portal`, `sensitive-finance-portal`), `prometheus/`, `grafana/` (8 provisioned dashboards), and `wazuh/` (Indexer/Manager/Dashboard Compose, custom decoders, rules `100100–100130` with MITRE ATT&CK Linux mappings, saved dashboard NDJSON). |
+| `datasets/` | Authentic public cybersecurity datasets (`Red Canary Atomic Red Team` Linux MITRE ATT&CK corpus + `LogPAI Loghub` OpenSSH & Linux PAM real server logs) with SHA-256 `MANIFEST.json` and empirical evaluation results (`benchmark_results.json`), reproducible via `scripts/fetch-datasets.py` and `scripts/benchmark_datasets.py`. |
+| `scripts/` | Turnkey Windows PowerShell & Python automation: `bootstrap-env-and-tls.py`, `start-demo.ps1`, `start-securepam.ps1`, `start-monitoring.ps1`, `setup-demo.ps1`, `init-wazuh.ps1`, `check-demo.ps1`, `status-securepam.ps1`, `stop-demo.ps1`, `windows-target-setup.ps1`, `validate-env.py`, OpenBao backup/restore/unseal helpers. |
+| `docker-compose.yml` + overlays | Full 21-container stack (`docker-compose.yml`, `docker-compose.keycloak.yml`, `infrastructure/wazuh/docker-compose.wazuh.yml`) with persistent named volumes, isolated internal networks (`securepam-net`, `ssh-lab-net`, `wazuh-agent-net`), healthchecks, and `restart: unless-stopped`. |
+| `DEMO_RUNBOOK.md` | Step-by-step live demonstration runbook, service URLs, workflows, and troubleshooting. |
+| `MTECH_EXPERIMENTAL_EVIDENCE.md` | Complete experimental test results, observed timings, remediations, and cold-restart persistence metrics. |
+
+---
+
+## How to Run the Project (Step-by-Step)
+
+### Prerequisites
+* **Docker Desktop** (Engine 24+ with Docker Compose v2; recommended **8+ GB RAM** allocated to Docker/WSL2 when running the full Wazuh SIEM stack alongside core PAM services).
+* **Python 3.10+** with `cryptography` (for generating local internal PKI certs on first clone) and **Windows PowerShell 5.1+** (or Bash on Linux).
+
+### Step 1: Clone the Repository
+```powershell
+git clone https://github.com/sahilsalgaonkar22/SecurePAM_S-main.git
+cd SecurePAM_S-main
+```
+
+### Step 2: Generate Local `.env`, Internal PKI TLS Certificates & Isolation Token
+Secrets and private TLS keys are intentionally git-ignored. Run the idempotent bootstrap script once on a fresh clone:
+```powershell
+pip install cryptography
+python scripts\bootstrap-env-and-tls.py
+```
+This creates (without overwriting existing files):
+* `.env` with freshly generated strong secrets and `ENVIRONMENT=production`, `DEV_MODE=false`, `OPENBAO_ADDR=https://openbao:8200`
+* `infrastructure/certs/ca.{crt,key}`, `infrastructure/openbao/tls/openbao.{crt,key}`, `infrastructure/nginx/tls/nginx.{crt,key}`
+* `infrastructure/browser-isolation/.isolation_token`
+
+### Step 3: Build & Start the Complete Stack
+```powershell
+# Build custom Keycloak SPI image once on a fresh machine (if not already present)
+docker build -t securepam-keycloak-mfa-audit:24.0 -f infrastructure\keycloak\Dockerfile .
+
+# Start all 21 services (Core PAM, OpenBao TLS, Keycloak Prod, Lab Targets, Browser Isolation, Guacamole, Prometheus, Grafana, Wazuh)
+powershell -ExecutionPolicy Bypass -File .\scripts\start-demo.ps1
+```
+> **Note**: On first cold boot under 8 GB RAM, Wazuh Indexer, Manager, and Dashboard may take several minutes to initialize OpenSearch indices and dashboards. If `wazuh-dashboard` finishes loading after `start-demo.ps1` exits, run `powershell -ExecutionPolicy Bypass -File .\scripts\init-wazuh.ps1` to import the SecurePAM SIEM dashboard.
+
+### Step 4: Verify Full Stack Health & Connectivity
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\check-demo.ps1
+```
+All 20 managed service checks and 10 deep connectivity checks should report `healthy` / `OK`.
+
+### Step 5: Access the Services
+| Service | URL | Notes |
+| :--- | :--- | :--- |
+| **SecurePAM Web Portal** | `http://localhost` (or `https://localhost`) | `http://127.0.0.1` auto-redirects to `http://localhost` for Keycloak OIDC |
+| **Keycloak Admin Console** | `http://localhost:8080/admin` | Realm `securepam` (`Profile prod`) |
+| **OpenBao Vault UI (TLS)** | `https://127.0.0.1:8200/ui/` | Self-signed internal CA (`infrastructure/certs/ca.crt`) |
+| **Wazuh SIEM Dashboard** | `https://127.0.0.1:5601` | Accept self-signed lab cert; see `SecurePAM SIEM Overview` |
+| **Grafana Dashboards** | `http://localhost:3003` | 8 pre-provisioned SecurePAM dashboards |
+| **Prometheus** | `http://127.0.0.1:19090` | Backend scrape target `securepam-backend` (`UP`) |
+| **Apache Guacamole** | `http://127.0.0.1:8081/guacamole/` | RDP gateway backed by `securepam-guacd` |
+
+### Stopping & Restarting Without Data Loss
+```powershell
+# Graceful stop (preserves all volumes, DB data, OpenBao Vault, SSH keys, recordings, Wazuh alerts)
+powershell -ExecutionPolicy Bypass -File .\scripts\stop-demo.ps1
+
+# Restart everything cleanly
+powershell -ExecutionPolicy Bypass -File .\scripts\start-demo.ps1
+```
+**Never run `docker compose down -v`** if you want to preserve PostgreSQL data, Keycloak realm config, OpenBao Vault secrets, SSH host keys, or Wazuh alerts.
+
+### Running Automated Tests Safely
+* **Backend `pytest`** (always target `securepam_test`; `backend/tests/conftest.py` enforces a fail-closed guard refusing non-`*_test` databases):
+  ```powershell
+  docker exec -e DATABASE_URL=postgresql+asyncpg://securepam:<POSTGRES_PASSWORD>@postgres:5432/securepam_test -e ENVIRONMENT=test -e SECRET_PROVIDER=mock -e DEV_MODE=true securepam-backend pytest -q tests/test_users_roles.py tests/test_metrics.py tests/test_ssh_security_components.py tests/test_web_proxy_gateway.py
+  docker exec -e ENVIRONMENT=test -e SECRET_PROVIDER=mock -e DEV_MODE=true securepam-backend pytest -q --noconftest tests/test_oidc_provider.py
+  ```
+* **Frontend Lint, Typecheck & Unit Tests**:
+  ```powershell
+  cd frontend
+  npm ci
+  npm run lint
+  npx tsc --noEmit
+  npx vitest run --run
+  ```
+
+### Optional Manual Integrations
+* **Windows RDP Target**: Provision a licensed Windows Pro/Enterprise/Server VM (e.g., in VirtualBox) and run `scripts\windows-target-setup.ps1` inside the VM to enable NLA, firewall restrictions, and audit logging. See [DEMO_RUNBOOK.md](DEMO_RUNBOOK.md#6-windows-rdp-target-setup-manual-prerequisite-on-windows-10-home-host).
+* **Gmail SMTP for Email OTP**: Sign in to `http://localhost:8080/admin` -> realm `securepam` -> **Realm settings -> Email** and configure your SMTP server & App Password.
+
+---
 
 ## Architecture
 
-```
-Control Plane                          Data Plane (not built yet)
-──────────────                         ──────────────────────────
-React (Vite/TS/Tailwind)               RDP Gateway (Guacamole)
-   │  axios + TanStack Query           SSH Gateway
-   ▼                                   Web Gateway (NGINX)
-FastAPI (async)                        Isolated Browser
-   │  SQLAlchemy 2.0 (async)
-   ▼
-PostgreSQL · Redis
+```mermaid
+flowchart LR
+    PG["PostgreSQL & Redis"] --> BE["FastAPI Backend (:8000)"]
+    OB["OpenBao TLS (:8200) -> openbao-init"] -->|"/run/openbao tokens + ca.crt"| BE
+    KCDB["Keycloak Postgres"] --> KC["Keycloak Prod (:8080)"]
+    KC -->|"OIDC JWKS + MFA Events"| BE
+    BE --> FE["Frontend Static NGINX (:3000)"]
+    BE --> NGX["NGINX Gateway (:80 / :443)"]
+    FE --> NGX
+    BE -->|"SSH + known_hosts"| LPROD["securepam-linux-prod (172.29.0.11:22)"]
+    BE -->|"SSH + known_hosts"| LDEV["securepam-linux-dev (172.29.0.12:22)"]
+    BE -->|"HTTP Proxy"| ADM["internal-admin-portal:8080"]
+    BE -->|"WebSocket VNC"| BI["browser-isolation (:6090)"]
+    BI -->|"Sandboxed Chromium + FFmpeg MP4"| FIN["sensitive-finance-portal:8080"]
+    BE -->|"RDP Tunnel"| GUAC["Guacamole / guacd (:4822)"]
+    LPROD -->|"Wazuh Agent 003"| WM["Wazuh Manager (:1514)"]
+    LDEV -->|"Wazuh Agent 004"| WM
+    BE -->|"/data/logs/securepam-siem.json"| WM
+    WM --> WI["Wazuh Indexer (:9200)"]
+    WI --> WD["Wazuh Dashboard (:5601)"]
+    BE -->|"/metrics"| PROM["Prometheus (:19090)"]
+    PROM --> GRAF["Grafana (:3003)"]
 ```
 
-The Control Plane decides *"can this user access this target?"* — auth,
-RBAC, policy, risk, approval, JIT, audit. The Data Plane (future phases)
-handles *"how does the session reach the target?"*. These are kept
-deliberately separate; see `app/auth/base.py` for the specific boundary
-between IdP identity and SecurePAM's own authorization.
+**Identity vs. Authorization Boundary**: Keycloak answers *"who is this?"* via RS256 OIDC tokens. SecurePAM's own PostgreSQL RBAC tables (`roles`, `permissions`, `user_roles`) always answer *"what can they do?"* — token role claims are never blindly trusted for authorization (see `backend/app/auth/base.py`).
 
-**Identity vs. authorization:** Keycloak (future) or DevAuth (now)
-answers *"who is this?"*. SecurePAM's own RBAC tables (`roles`,
-`permissions`, `user_roles`) always answer *"what can they do?"* — a
-token's own claimed roles are never trusted for that decision (see
-`app/auth/base.py` and `tests/test_auth.py::test_token_claimed_roles_are_not_trusted`).
+---
+
+## Detailed Design & API Reference (Core Control Plane)
 
 ## Asset / Application / Policy management
 

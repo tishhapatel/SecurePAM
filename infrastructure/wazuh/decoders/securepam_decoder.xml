@@ -1,5 +1,5 @@
 <!-- Custom Wazuh Decoder for SecurePAM JSON audit telemetry -->
 <decoder name="securepam-json">
-  <prematch>^\{"securepam":</prematch>
+  <prematch type="pcre2">^\{"securepam":</prematch>
   <plugin_decoder>JSON_Decoder</plugin_decoder>
 </decoder>

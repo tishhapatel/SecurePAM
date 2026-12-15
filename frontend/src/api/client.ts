@@ -17,7 +17,7 @@ const apiClient = axios.create({
   headers: {
     'Content-Type': 'application/json',
   },
-  timeout: 30000,
+  timeout: 90000,
 });
 
 // Attach a current Keycloak access token to API requests.

@@ -1,19 +1,26 @@
 <#
 .SYNOPSIS
-    SecurePAM environment startup script for Windows.
+    Start all core, lab, browser isolation, monitoring, and Wazuh services for SecurePAM.
 .DESCRIPTION
-    Brings up the SecurePAM environment idempotently on Windows without side effects
-    beyond starting services that are stopped.
+    Starts the integrated Docker Compose stack using existing persistent volumes.
+    NEVER deletes volumes or resets OpenBao/Keycloak/PostgreSQL state.
 .PARAMETER DryRun
-    Show what would be started without executing.
+    Preview commands without executing.
+.PARAMETER SkipStatus
+    Skip final status-securepam.ps1 output.
+.PARAMETER FullLab
+    Accepted for backward compatibility (full profile is now the default).
+.PARAMETER WithWazuh
+    Accepted for backward compatibility (Wazuh overlay is included by default).
 .PARAMETER NoUnsealPrompt
-    Never prompt to unseal OpenBao.
+    Accepted for backward compatibility.
 #>
 param(
     [switch]$DryRun,
     [switch]$NoUnsealPrompt,
     [switch]$FullLab,
     [switch]$WithWazuh,
+    [switch]$SkipStatus,
     [switch]$Help
 )
 
@@ -24,165 +31,163 @@ if ($Help) {
 
 $ErrorActionPreference = "SilentlyContinue"
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$RepoRoot = Split-Path -Parent $ScriptDir
-
-function Write-Info { param([string]$Msg) Write-Host "  .. $Msg" -ForegroundColor DarkGray }
-function Write-Ok   { param([string]$Msg) Write-Host "  OK $Msg" -ForegroundColor Green }
-function Write-Warn { param([string]$Msg) Write-Host "  !! $Msg" -ForegroundColor Yellow }
-function Write-Fail { param([string]$Msg) Write-Host "  XX $Msg" -ForegroundColor Red; exit 1 }
-function Write-Step { param([string]$Msg) Write-Host "`n== $Msg" -ForegroundColor Cyan }
-
-function Invoke-Action {
-    param([string]$Desc, [scriptblock]$Action)
-    if ($DryRun) {
-        Write-Info "[dry-run] would: $Desc"
-        return
-    }
-    Write-Info "$Desc"
-    & $Action
-}
+. (Join-Path $ScriptDir "_common.ps1")
+$Paths = Get-SecurePamPaths -ScriptDir $ScriptDir
 
 Write-Step "Preflight"
 
-# Check Node & Python
+$dockerCmd = Get-Command docker -ErrorAction SilentlyContinue
+if (-not $dockerCmd) { Write-Fail "docker CLI not found in PATH" }
+
+$dockerVer = Wait-DockerDaemon -TimeoutSeconds 30
+if (-not $dockerVer) {
+    Write-Fail "Docker daemon is not responding. Start Docker Desktop and retry."
+}
+Write-Ok "Docker engine $dockerVer ready"
+
+foreach ($required in @("backend", "frontend", "policy-engine", "docker-compose.yml")) {
+    if (-not (Test-Path (Join-Path $Paths.RepoRoot $required))) {
+        Write-Fail "Required path missing: $required"
+    }
+}
+
+$validatePy = Join-Path $ScriptDir "validate-env.py"
 $pyCmd = Get-Command python -ErrorAction SilentlyContinue
-if (-not $pyCmd) { Write-Fail "python is not found on PATH" }
-$nodeCmd = Get-Command node -ErrorAction SilentlyContinue
-if (-not $nodeCmd) { Write-Fail "node is not found on PATH" }
-$npmCmd = Get-Command npm -ErrorAction SilentlyContinue
-if (-not $npmCmd) { Write-Fail "npm is not found on PATH" }
+if ((Test-Path $validatePy) -and $pyCmd -and (Test-Path $Paths.EnvFile)) {
+    & python $validatePy --env-file $Paths.EnvFile | Out-Null
+    if ($LASTEXITCODE -ne 0) { Write-Fail ".env validation failed" }
+    Write-Ok "Environment file (.env) validated"
+}
 
-Write-Ok "Python, Node.js, and npm are available"
+$composeArgs = Get-SecurePamComposeArgs -Paths $Paths -IncludeProfile
+$foundationServices = @("postgres", "redis", "keycloak-postgres", "openbao")
+$foundationArgs = $composeArgs + @("up", "-d") + $foundationServices
+$coreLabServices = @(
+    "keycloak", "backend", "frontend", "nginx",
+    "ssh-target", "linux-prod", "linux-dev",
+    "internal-admin-portal", "sensitive-finance-portal",
+    "browser-isolation", "guacd", "guacamole",
+    "prometheus", "grafana"
+)
+$coreLabArgs = $composeArgs + @("up", "-d") + $coreLabServices
+$wazuhIndexerArgs = $composeArgs + @("up", "-d", "wazuh-certs-generator", "wazuh-indexer")
+$wazuhManagerArgs = $composeArgs + @("up", "-d", "wazuh-manager")
+$wazuhDashArgs = $composeArgs + @("up", "-d", "wazuh-dashboard")
 
-# Check required folders
-$requiredPaths = @(
-    (Join-Path $RepoRoot "backend"),
-    (Join-Path $RepoRoot "frontend"),
-    (Join-Path $RepoRoot "policy-engine")
+Write-Step "Starting Foundation Services (PostgreSQL, Redis, OpenBao)"
+if ($DryRun) {
+    Write-Info "[dry-run] docker compose $($foundationArgs -join ' ')"
+    Write-Info "[dry-run] Ensure OpenBao unsealed via openbao-init"
+    Write-Info "[dry-run] docker compose $($coreLabArgs -join ' ')"
+    Write-Info "[dry-run] docker compose $($wazuhIndexerArgs -join ' ')"
+    Write-Info "[dry-run] docker compose $($wazuhManagerArgs -join ' ')"
+    Write-Info "[dry-run] docker compose $($wazuhDashArgs -join ' ')"
+    exit 0
+}
+
+Write-Info "Running: docker compose $($foundationArgs -join ' ')"
+& docker compose @foundationArgs
+if ($LASTEXITCODE -ne 0) {
+    Write-Fail "Foundation service startup failed with exit $LASTEXITCODE"
+}
+
+foreach ($baseSvc in @("securepam-postgres", "securepam-redis", "securepam-keycloak-postgres", "securepam-openbao")) {
+    if (Wait-ContainerReady -ContainerName $baseSvc -TimeoutSeconds 120) {
+        Write-Ok "$baseSvc healthy"
+    } else {
+        Write-Fail "$baseSvc did not reach healthy state within 120s"
+    }
+}
+
+$baoInitState = Get-ContainerHealthState "securepam-openbao-init"
+$baoHttp = Test-HttpEndpoint -Url "https://127.0.0.1:8200/v1/sys/health" -TimeoutSec 5
+if (-not $baoInitState.Exists -or ($baoInitState.Status -ne "exited") -or (-not $baoHttp) -or ($baoHttp.StatusCode -ne 200)) {
+    Write-Info "Running persistent OpenBao bootstrap/unseal helper (openbao-init)..."
+    & docker compose @($composeArgs + @("up", "-d", "openbao-init")) | Out-Null
+    $baoHttpAfter = Test-HttpEndpoint -Url "https://127.0.0.1:8200/v1/sys/health" -TimeoutSec 5
+    if (-not $baoHttpAfter -or $baoHttpAfter.StatusCode -ne 200) {
+        & docker start -a securepam-openbao-init | Out-Null
+    }
+    if (-not (Wait-ContainerReady -ContainerName "securepam-openbao-init" -TimeoutSeconds 90 -ExpectExitedZero)) {
+        Write-Fail "securepam-openbao-init did not complete cleanly"
+    }
+}
+Write-Ok "OpenBao unsealed and tokens verified"
+
+Write-Step "Starting Core PAM, Lab Targets & Prometheus/Grafana"
+& docker compose @coreLabArgs
+if ($LASTEXITCODE -ne 0) {
+    Write-Fail "Core/Lab stack startup failed with exit $LASTEXITCODE"
+}
+
+Write-Step "Starting Wazuh Indexer, Manager & Dashboard (Staged)"
+& docker compose @wazuhIndexerArgs
+if ($LASTEXITCODE -ne 0) {
+    Write-Fail "Wazuh Indexer startup failed with exit $LASTEXITCODE"
+}
+if (Wait-ContainerReady -ContainerName "securepam-wazuh-indexer" -TimeoutSeconds 600) {
+    Write-Ok "securepam-wazuh-indexer ready"
+} else {
+    Write-Fail "securepam-wazuh-indexer did not become healthy within 600s"
+}
+
+& docker compose @wazuhManagerArgs
+if ($LASTEXITCODE -ne 0) {
+    Write-Fail "Wazuh Manager startup failed with exit $LASTEXITCODE"
+}
+if (Wait-ContainerReady -ContainerName "securepam-wazuh-manager" -TimeoutSeconds 600) {
+    Write-Ok "securepam-wazuh-manager ready"
+} else {
+    Write-Fail "securepam-wazuh-manager did not become healthy within 600s"
+}
+
+& docker compose @wazuhDashArgs
+if ($LASTEXITCODE -ne 0) {
+    Write-Fail "Wazuh Dashboard startup failed with exit $LASTEXITCODE"
+}
+
+Write-Step "Waiting for Service Readiness"
+$waitExitZero = @("securepam-openbao-init", "securepam-wazuh-certs")
+foreach ($c in $waitExitZero) {
+    $st = Get-ContainerHealthState $c
+    if ($st.Exists) {
+        $ok = Wait-ContainerReady -ContainerName $c -TimeoutSeconds 90 -ExpectExitedZero
+        if ($ok) { Write-Ok "$c finished cleanly" } else { Write-Fail "$c did not exit 0 (status=$($st.Status), exit=$($st.ExitCode))" }
+    }
+}
+
+$criticalServices = @(
+    @{ Name = "securepam-postgres"; Timeout = 90 },
+    @{ Name = "securepam-redis"; Timeout = 60 },
+    @{ Name = "securepam-openbao"; Timeout = 60 },
+    @{ Name = "securepam-keycloak"; Timeout = 180 },
+    @{ Name = "securepam-backend"; Timeout = 120 },
+    @{ Name = "securepam-frontend"; Timeout = 60 },
+    @{ Name = "securepam-nginx"; Timeout = 60 },
+    @{ Name = "securepam-linux-prod"; Timeout = 90 },
+    @{ Name = "securepam-linux-dev"; Timeout = 90 },
+    @{ Name = "securepam-internal-admin-portal"; Timeout = 60 },
+    @{ Name = "securepam-sensitive-finance-portal"; Timeout = 60 },
+    @{ Name = "securepam-browser-isolation"; Timeout = 90 },
+    @{ Name = "securepam-guacd"; Timeout = 60 },
+    @{ Name = "securepam-guacamole"; Timeout = 90 },
+    @{ Name = "securepam-prometheus"; Timeout = 90 },
+    @{ Name = "securepam-grafana"; Timeout = 120 },
+    @{ Name = "securepam-wazuh-indexer"; Timeout = 600 },
+    @{ Name = "securepam-wazuh-manager"; Timeout = 600 },
+    @{ Name = "securepam-wazuh-dashboard"; Timeout = 360 }
 )
 
-foreach ($p in $requiredPaths) {
-    if (-not (Test-Path $p)) {
-        Write-Fail "Required path not found: $p"
-    }
-}
-Write-Ok "Repository workspace verified: $RepoRoot"
-
-$ValidateScript = Join-Path $ScriptDir "validate-env.py"
-if (Test-Path $ValidateScript) {
-    $venvPy = Join-Path $RepoRoot "backend\.venv\Scripts\python.exe"
-    $pyExe = if (Test-Path $venvPy) { $venvPy } else { "python" }
-    & $pyExe $ValidateScript --env-file (Join-Path $RepoRoot ".env") | Out-Null
-    if ($LASTEXITCODE -eq 0) { Write-Ok "Environment file (.env) validated cleanly" }
-}
-
-Write-Step "Checking Infrastructure Services"
-
-# Docker Services
-$dockerCmd = Get-Command docker -ErrorAction SilentlyContinue
-if ($dockerCmd) {
-    $dockerVer = & docker info --format '{{.ServerVersion}}' 2>$null
-    if ($dockerVer) {
-        Write-Ok "Docker daemon is running ($dockerVer)"
-        if ($FullLab -or $WithWazuh) {
-            $argsList = @("-f", (Join-Path $RepoRoot "docker-compose.yml"))
-            if ($WithWazuh) {
-                $argsList += @("-f", (Join-Path $RepoRoot "infrastructure\wazuh\docker-compose.wazuh.yml"))
-            }
-            $argsList += @("--profile", "full", "up", "-d")
-            Invoke-Action "Starting full-lab stack (docker compose $($argsList -join ' '))" {
-                & docker compose @argsList
-            }
-        }
-        $containers = @(
-            "securepam-postgres",
-            "securepam-redis",
-            "securepam-keycloak-postgres",
-            "securepam-keycloak",
-            "securepam-openbao",
-            "securepam-guacd",
-            "securepam-guacamole",
-            "securepam-ssh-target",
-            "securepam-browser-isolation",
-            "securepam-backend",
-            "securepam-frontend",
-            "securepam-nginx",
-            "securepam-prometheus",
-            "securepam-grafana",
-            "securepam-wazuh-indexer",
-            "securepam-wazuh-manager",
-            "securepam-wazuh-dashboard"
-        )
-        foreach ($c in $containers) {
-            $st = & docker inspect --format '{{.State.Status}}' $c 2>$null
-            if ($st -and ($st -ne "running")) {
-                Invoke-Action "Starting container $c" { & docker start $c }
-            } elseif ($st -eq "running") {
-                Write-Ok "Container $c is already running"
-            }
-        }
+foreach ($svc in $criticalServices) {
+    $ok = Wait-ContainerReady -ContainerName $svc.Name -TimeoutSeconds $svc.Timeout
+    if ($ok) {
+        Write-Ok "$($svc.Name) ready"
     } else {
-        Write-Warn "Docker CLI is present but daemon is not running. If you use Docker Desktop, please start it."
-    }
-} else {
-    Write-Info "Docker CLI not detected."
-}
-
-# Windows Native PostgreSQL
-$pgService = Get-Service -Name "*postgres*" -ErrorAction SilentlyContinue | Select-Object -First 1
-if ($pgService) {
-    if ($pgService.Status -ne "Running") {
-        Invoke-Action "Starting PostgreSQL Windows service: $($pgService.Name)" {
-            Start-Service -Name $pgService.Name
-        }
-    } else {
-        Write-Ok "PostgreSQL Windows service $($pgService.Name) is already running"
+        Write-Warn "$($svc.Name) not healthy yet within $($svc.Timeout)s"
     }
 }
 
-# Windows Native Redis
-$redisService = Get-Service -Name "*redis*" -ErrorAction SilentlyContinue | Select-Object -First 1
-if ($redisService) {
-    if ($redisService.Status -ne "Running") {
-        Invoke-Action "Starting Redis Windows service: $($redisService.Name)" {
-            Start-Service -Name $redisService.Name
-        }
-    } else {
-        Write-Ok "Redis Windows service $($redisService.Name) is already running"
-    }
+if (-not $SkipStatus) {
+    Write-Step "Status Summary"
+    & (Join-Path $ScriptDir "status-securepam.ps1")
 }
-
-Write-Step "Checking Applications"
-
-# Check if Backend :8001 is running
-$be8001Running = $false
-try {
-    $r = Invoke-WebRequest -Uri "http://127.0.0.1:8001/health/ready" -TimeoutSec 2 -UseBasicParsing -ErrorAction Stop
-    if ($r.StatusCode -eq 200) { $be8001Running = $true }
-} catch {}
-
-if ($be8001Running) {
-    Write-Ok "Backend :8001 is already running and ready"
-} else {
-    Write-Info "Backend :8001 is not running. To start manually in a terminal:"
-    Write-Host "     cd `"$RepoRoot\backend`"" -ForegroundColor DarkYellow
-    Write-Host "     python -m uvicorn app.main:app --port 8001" -ForegroundColor DarkYellow
-}
-
-# Check if Frontend :3001 is running
-$fe3001Running = $false
-try {
-    $r = Invoke-WebRequest -Uri "http://127.0.0.1:3001/" -TimeoutSec 2 -UseBasicParsing -ErrorAction Stop
-    if ($r.StatusCode -eq 200) { $fe3001Running = $true }
-} catch {}
-
-if ($fe3001Running) {
-    Write-Ok "Frontend :3001 is already running"
-} else {
-    Write-Info "Frontend :3001 is not running. To start manually in a terminal:"
-    Write-Host "     cd `"$RepoRoot\frontend`"" -ForegroundColor DarkYellow
-    Write-Host "     npm run dev -- --port 3001" -ForegroundColor DarkYellow
-}
-
-Write-Step "Status Summary"
-& "$ScriptDir\status-securepam.ps1"

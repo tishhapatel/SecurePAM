@@ -73,7 +73,7 @@ async def test_roles_list_permissions_and_assigned_users(client, admin_token):
     r = await client.get("/api/v1/roles", headers=auth_header(admin_token))
     assert r.status_code == 200
     roles = {x["name"]: x for x in r.json()}
-    assert set(roles) == {"ADMIN", "OPERATOR", "APPROVER", "AUDITOR"}
+    assert set(roles) == {"ADMIN", "OPERATOR", "APPROVER", "AUDITOR", "VIEWER"}
     assert [u["username"] for u in roles["AUDITOR"]["users"]] == ["auditor"]
     assert "recordings:read" in {p["name"] for p in roles["AUDITOR"]["permissions"]}
     assert roles["ADMIN"]["description"]

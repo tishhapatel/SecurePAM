@@ -18,7 +18,7 @@ foreach ($prop in $data.PSObject.Properties) {
     $entry = $prop.Value
     $payload = if ($entry.data -and $entry.data.data) { $entry.data.data } else { $entry }
     $jsonBody = $payload | ConvertTo-Json -Compress
-    $jsonBody | docker exec -i -e BAO_ADDR=http://127.0.0.1:8200 -e BAO_TOKEN=$env:BAO_TOKEN $Container bao kv put "secret/securepam/assets/$key" - >/dev/null
+    $jsonBody | docker exec -i -e BAO_ADDR=https://127.0.0.1:8200 -e BAO_CACERT=/etc/ssl/securepam/ca.crt -e BAO_TOKEN=$env:BAO_TOKEN $Container bao kv put "secret/securepam/assets/$key" - >/dev/null
     if ($LASTEXITCODE -ne 0) { Write-Error "Failed to restore secret $key"; exit 1 }
     $restored++
 }

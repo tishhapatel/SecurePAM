@@ -8,7 +8,7 @@ Updated periodically in the background lifecycle loop and directly queryable via
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from prometheus_client import Gauge
+from prometheus_client import Gauge, Histogram
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -27,6 +27,13 @@ JIT_GRANTS_COUNT = Gauge("securepam_jit_grants_count", "JIT grant counts by stat
 RISK_SCORE_AVG = Gauge("securepam_risk_score_avg", "Average risk score across evaluated access requests")
 GATEWAY_FAILURES = Gauge("securepam_gateway_failures_24h", "Gateway launch/session failures over past 24h", ["action"])
 RECORDINGS_COUNT = Gauge("securepam_recordings_count", "Session recording counts by status", ["status"])
+SESSION_DURATION_AVG = Gauge("securepam_session_duration_avg_seconds", "Average duration of ended privileged sessions in seconds", ["protocol"])
+SESSION_DURATION_SECONDS = Histogram(
+    "securepam_session_duration_seconds",
+    "Privileged session duration distribution in seconds",
+    ["protocol"],
+    buckets=(5, 15, 30, 60, 180, 300, 900, 1800, 3600, 14400),
+)
 
 
 async def update_pam_metrics(db: AsyncSession, *, service_statuses: Optional[dict[str, str]] = None) -> None:
@@ -81,3 +88,19 @@ async def update_pam_metrics(db: AsyncSession, *, service_statuses: Optional[dic
     seen_rec = {r[0]: r[1] for r in rec_rows}
     for st in ("PENDING", "RECORDING", "COMPLETED", "FAILED", "DELETED"):
         RECORDINGS_COUNT.labels(status=st).set(float(seen_rec.get(st, 0)))
+
+    for proto in ("SSH", "RDP", "HTTP", "HTTPS"):
+        ended_rows = (
+            await db.execute(
+                select(Session.start_time, Session.end_time).where(
+                    Session.protocol == proto,
+                    Session.start_time.is_not(None),
+                    Session.end_time.is_not(None),
+                )
+            )
+        ).all()
+        if ended_rows:
+            durations = [max(0.0, (end - start).total_seconds()) for start, end in ended_rows]
+            SESSION_DURATION_AVG.labels(protocol=proto).set(round(sum(durations) / len(durations), 2))
+        else:
+            SESSION_DURATION_AVG.labels(protocol=proto).set(0.0)

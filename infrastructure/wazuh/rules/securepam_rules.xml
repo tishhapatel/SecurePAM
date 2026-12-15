@@ -1,18 +1,78 @@
 <!-- Custom Wazuh Detection Rules for SecurePAM (Rules 100100 - 100112) -->
 <group name="securepam,pam,">
   <rule id="100100" level="3">
-    <decoded_as>securepam-json</decoded_as>
+    <decoded_as>json</decoded_as>
+    <field name="securepam.action">\S+</field>
     <description>SecurePAM SIEM baseline event: $(securepam.action)</description>
     <group>securepam_audit,</group>
   </rule>
 
-  <!-- 1. Repeated authentication / MFA failures -->
+  <!-- 1. Authentication & MFA events (individual detection + burst correlation) -->
   <rule id="100101" level="10" frequency="3" timeframe="300">
     <if_matched_sid>100100</if_matched_sid>
     <field name="securepam.action">^AUTH_FAILURE$|^MFA_FAILURE$</field>
     <description>SecurePAM: Repeated authentication or MFA failures detected for $(securepam.actor)</description>
     <mitre><id>T1110</id></mitre>
     <group>authentication_failures,mfa,gdpr_IV_35.7.d,</group>
+  </rule>
+
+  <rule id="100113" level="4">
+    <if_sid>100100</if_sid>
+    <field name="securepam.action">^USER_LOGIN$|^AUTH_LOGIN$|^AUTH_LOGOUT$</field>
+    <description>SecurePAM: Authentication lifecycle event $(securepam.action) by $(securepam.actor)</description>
+    <group>authentication_success,</group>
+  </rule>
+
+  <rule id="100114" level="6">
+    <if_sid>100100</if_sid>
+    <field name="securepam.action">^AUTH_FAILURE$</field>
+    <description>SecurePAM: Failed authentication attempt for $(securepam.actor)</description>
+    <mitre><id>T1110</id></mitre>
+    <group>authentication_failures,</group>
+  </rule>
+
+  <rule id="100115" level="7">
+    <if_sid>100100</if_sid>
+    <field name="securepam.action">^MFA_FAILURE$</field>
+    <description>SecurePAM: Failed OTP / MFA verification for $(securepam.actor)</description>
+    <mitre><id>T1110</id></mitre>
+    <group>authentication_failures,mfa,</group>
+  </rule>
+
+  <rule id="100116" level="4">
+    <if_sid>100100</if_sid>
+    <field name="securepam.action">^ACCESS_REQUEST_CREATED$</field>
+    <description>SecurePAM: Access request submitted by $(securepam.actor) for $(securepam.target_id)</description>
+    <group>pam_access_request,</group>
+  </rule>
+
+  <rule id="100117" level="5">
+    <if_sid>100100</if_sid>
+    <field name="securepam.action">^APPROVAL_GRANTED$|^APPROVAL_REJECTED$|^ACCESS_REQUEST_CANCELLED$</field>
+    <description>SecurePAM: Approval decision $(securepam.action) by $(securepam.actor)</description>
+    <group>pam_approval,</group>
+  </rule>
+
+  <rule id="100118" level="4">
+    <if_sid>100100</if_sid>
+    <field name="securepam.action">^JIT_GRANTED$|^JIT_REVOKED$</field>
+    <description>SecurePAM: JIT grant lifecycle $(securepam.action) on $(securepam.target_id)</description>
+    <group>pam_jit,</group>
+  </rule>
+
+  <rule id="100119" level="4">
+    <if_sid>100100</if_sid>
+    <field name="securepam.action">^SESSION_STARTED$|^SESSION_ENDED$|^SESSION_TERMINATED$</field>
+    <description>SecurePAM: Privileged session $(securepam.action) for $(securepam.actor)</description>
+    <group>pam_session,</group>
+  </rule>
+
+  <rule id="100120" level="8">
+    <if_sid>100100</if_sid>
+    <field name="securepam.action">^POLICY_EVALUATED$</field>
+    <field name="securepam.result">^DENIED$</field>
+    <description>SecurePAM: Policy violation / denial evaluated for $(securepam.actor)</description>
+    <group>policy_violation,</group>
   </rule>
 
   <!-- 2. Unauthorized access attempts -->
@@ -62,7 +122,7 @@
   <!-- 7. High-risk access requests -->
   <rule id="100107" level="8">
     <if_sid>100100</if_sid>
-    <field name="securepam.action">^RISK_EVALUATED$</field>
+    <field name="securepam.action">^RISK_EVALUATED$|^ACCESS_REQUEST_CREATED$</field>
     <field name="securepam.severity">^HIGH$|^CRITICAL$</field>
     <description>SecurePAM: High or Critical risk access request evaluated for $(securepam.actor)</description>
     <group>high_risk_request,</group>
@@ -110,5 +170,96 @@
     <description>SecurePAM Linux Target: Privileged command execution or SSH PAM session activity</description>
     <mitre><id>T1059.004</id></mitre>
     <group>securepam_linux_telemetry,</group>
+  </rule>
+
+  <!-- 13. Fine-grained MITRE ATT&CK Linux privileged command rules (calibrated via Atomic Red Team corpus) -->
+  <rule id="100121" level="13">
+    <if_sid>100100</if_sid>
+    <field name="securepam.action">^SSH_COMMAND$</field>
+    <field name="securepam.details.mitre_primary">^T1003\.008$</field>
+    <description>SecurePAM ATT&amp;CK [T1003.008]: Credential file dumping (/etc/shadow or /etc/passwd) by $(securepam.actor)</description>
+    <mitre><id>T1003.008</id></mitre>
+    <group>privileged_command,credential_access,</group>
+  </rule>
+
+  <rule id="100122" level="13">
+    <if_sid>100100</if_sid>
+    <field name="securepam.action">^SSH_COMMAND$</field>
+    <field name="securepam.details.mitre_primary">^T1548\.001$</field>
+    <description>SecurePAM ATT&amp;CK [T1548.001]: Setuid/Setgid or capability privilege escalation by $(securepam.actor)</description>
+    <mitre><id>T1548.001</id></mitre>
+    <group>privileged_command,privilege_escalation,</group>
+  </rule>
+
+  <rule id="100123" level="13">
+    <if_sid>100100</if_sid>
+    <field name="securepam.action">^SSH_COMMAND$</field>
+    <field name="securepam.details.mitre_primary">^T1548\.003$</field>
+    <description>SecurePAM ATT&amp;CK [T1548.003]: Sudoers tampering or root shell escalation by $(securepam.actor)</description>
+    <mitre><id>T1548.003</id></mitre>
+    <group>privileged_command,privilege_escalation,</group>
+  </rule>
+
+  <rule id="100124" level="11">
+    <if_sid>100100</if_sid>
+    <field name="securepam.action">^SSH_COMMAND$</field>
+    <field name="securepam.details.mitre_primary">^T1098\.004$</field>
+    <description>SecurePAM ATT&amp;CK [T1098.004]: SSH authorized_keys persistence by $(securepam.actor)</description>
+    <mitre><id>T1098.004</id></mitre>
+    <group>privileged_command,persistence,</group>
+  </rule>
+
+  <rule id="100125" level="11">
+    <if_sid>100100</if_sid>
+    <field name="securepam.action">^SSH_COMMAND$</field>
+    <field name="securepam.details.mitre_primary">^T1070\.003$|^T1070\.004$</field>
+    <description>SecurePAM ATT&amp;CK [$(securepam.details.mitre_primary)]: History or audit log tampering by $(securepam.actor)</description>
+    <mitre><id>T1070.003</id><id>T1070.004</id></mitre>
+    <group>privileged_command,defense_evasion,</group>
+  </rule>
+
+  <rule id="100126" level="11">
+    <if_sid>100100</if_sid>
+    <field name="securepam.action">^SSH_COMMAND$</field>
+    <field name="securepam.details.mitre_primary">^T1059\.004$</field>
+    <description>SecurePAM ATT&amp;CK [T1059.004]: Reverse shell or staged Unix shell execution by $(securepam.actor)</description>
+    <mitre><id>T1059.004</id></mitre>
+    <group>privileged_command,execution,</group>
+  </rule>
+
+  <rule id="100127" level="11">
+    <if_sid>100100</if_sid>
+    <field name="securepam.action">^SSH_COMMAND$</field>
+    <field name="securepam.details.mitre_primary">^T1053\.003$</field>
+    <description>SecurePAM ATT&amp;CK [T1053.003]: Cron scheduled-task persistence by $(securepam.actor)</description>
+    <mitre><id>T1053.003</id></mitre>
+    <group>privileged_command,persistence,</group>
+  </rule>
+
+  <rule id="100128" level="11">
+    <if_sid>100100</if_sid>
+    <field name="securepam.action">^SSH_COMMAND$</field>
+    <field name="securepam.details.mitre_primary">^T1136\.001$</field>
+    <description>SecurePAM ATT&amp;CK [T1136.001]: Unauthorized local account creation or modification by $(securepam.actor)</description>
+    <mitre><id>T1136.001</id></mitre>
+    <group>privileged_command,persistence,</group>
+  </rule>
+
+  <rule id="100129" level="11">
+    <if_sid>100100</if_sid>
+    <field name="securepam.action">^SSH_COMMAND$</field>
+    <field name="securepam.details.mitre_primary">^T1543\.002$</field>
+    <description>SecurePAM ATT&amp;CK [T1543.002]: Systemd service persistence modification by $(securepam.actor)</description>
+    <mitre><id>T1543.002</id></mitre>
+    <group>privileged_command,persistence,</group>
+  </rule>
+
+  <rule id="100130" level="13">
+    <if_sid>100100</if_sid>
+    <field name="securepam.action">^SSH_COMMAND$</field>
+    <field name="securepam.details.mitre_primary">^T1562\.001$</field>
+    <description>SecurePAM ATT&amp;CK [T1562.001]: Security tool, auditd, or firewall impairment by $(securepam.actor)</description>
+    <mitre><id>T1562.001</id></mitre>
+    <group>privileged_command,defense_evasion,</group>
   </rule>
 </group>

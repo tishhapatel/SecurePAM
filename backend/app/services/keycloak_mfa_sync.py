@@ -36,11 +36,14 @@ def _credentials() -> tuple[str, str]:
 
 def is_otp_failure(event: dict) -> bool:
     """The listener's exact rule (SecurePamOtpEventListenerProvider): a wrong password has no
-    selected credential; a wrong OTP code does."""
+    selected credential; a wrong OTP code or email OTP error does."""
     details = event.get("details") or {}
+    if event.get("type") != "LOGIN_ERROR":
+        return False
+    if event.get("error") == "invalid_email_otp":
+        return True
     return (
-        event.get("type") == "LOGIN_ERROR"
-        and event.get("error") == "invalid_user_credentials"
+        event.get("error") == "invalid_user_credentials"
         and bool(str(details.get("selected_credential_id") or "").strip())
     )
 
@@ -197,6 +200,85 @@ async def sync_keycloak_mfa_failures(
     if stats is not None:
         stats.update(counts)
     return counts["imported"]
+
+
+async def sync_keycloak_login_events(
+    db: AsyncSession,
+    lookback_hours: int = 1,
+) -> int:
+    """Import Keycloak LOGIN and non-OTP LOGIN_ERROR events into AuditLog + SIEM sink."""
+    client_id, client_secret = _credentials()
+    if not client_id or not client_secret:
+        return 0
+    base_url = (settings.KEYCLOAK_INTERNAL_URL or settings.KEYCLOAK_URL).rstrip("/")
+    realm = settings.KEYCLOAK_REALM
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=lookback_hours)
+    seen: set[str] = set()
+    new_rows: list[AuditLog] = []
+
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        tok = await client.post(
+            f"{base_url}/realms/{realm}/protocol/openid-connect/token",
+            data={"grant_type": "client_credentials", "client_id": client_id, "client_secret": client_secret},
+        )
+        if tok.status_code != 200:
+            return 0
+        headers = {"Authorization": f"Bearer {tok.json()['access_token']}"}
+
+        for ev_type in ("LOGIN", "LOGIN_ERROR"):
+            resp = await client.get(
+                f"{base_url}/admin/realms/{realm}/events",
+                headers=headers,
+                params={"type": ev_type, "dateFrom": cutoff.strftime("%Y-%m-%d"), "first": 0, "max": PAGE_SIZE},
+            )
+            if resp.status_code != 200:
+                continue
+            for event in resp.json():
+                if ev_type == "LOGIN_ERROR" and is_otp_failure(event):
+                    continue
+                if ev_type == "LOGIN" and str((event.get("details") or {}).get("grant_type") or "") == "client_credentials":
+                    continue
+                try:
+                    event_time = datetime.fromtimestamp(int(event["time"]) / 1000, tz=timezone.utc)
+                except (KeyError, TypeError, ValueError, OverflowError):
+                    continue
+                if event_time < cutoff:
+                    continue
+                base_id = str(event.get("id") or f"{ev_type}|{event.get('time')}|{event.get('userId')}|{event.get('ipAddress')}")
+                audit_id = "kca-" + hashlib.sha256(base_id.encode("utf-8")).hexdigest()[:26]
+                if audit_id in seen or await db.scalar(select(AuditLog.event_id).where(AuditLog.event_id == audit_id)):
+                    continue
+                seen.add(audit_id)
+                details = event.get("details") or {}
+                username = details.get("username") or event.get("userId") or "keycloak-user"
+                action = "USER_LOGIN" if ev_type == "LOGIN" else "AUTH_FAILURE"
+                row = AuditLog(
+                    event_id=audit_id,
+                    timestamp=event_time,
+                    actor_id=None,
+                    actor_username=username,
+                    action=action,
+                    target_type="auth",
+                    target_id=event.get("userId"),
+                    source_ip=event.get("ipAddress"),
+                    result="SUCCESS" if ev_type == "LOGIN" else "FAILURE",
+                    severity="INFO" if ev_type == "LOGIN" else "MEDIUM",
+                    details={"source": "keycloak", "client_id": event.get("clientId"), "error": event.get("error")},
+                )
+                db.add(row)
+                new_rows.append(row)
+
+    if new_rows:
+        await db.commit()
+        from app.core.siem import emit
+        for row in new_rows:
+            emit({
+                "event_id": row.event_id, "timestamp": row.timestamp.isoformat(), "action": row.action,
+                "result": row.result, "severity": row.severity, "actor": row.actor_username,
+                "target_type": row.target_type, "target_id": row.target_id, "session_id": None,
+                "request_id": None, "source_ip": row.source_ip, "details": row.details,
+            })
+    return len(new_rows)
 
 
 async def sync_keycloak_user_status(db: AsyncSession) -> int:

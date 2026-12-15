@@ -226,7 +226,11 @@ export default function Recordings() {
                       </td>
                       <td className="text-gray-300">{r.operator_username ?? '—'}</td>
                       <td className="text-gray-300">{r.asset_name ?? '—'}</td>
-                      <td className="text-gray-400">{TYPE_LABEL[r.recording_type] ?? r.recording_type}</td>
+                      <td className="text-gray-400">
+                        {r.format === 'mp4'
+                          ? 'Screen recording (Browser)'
+                          : TYPE_LABEL[r.recording_type] ?? r.recording_type}
+                      </td>
                       <td><span className={STATUS_BADGE[r.status]}>{r.status}</span></td>
                       <td className="whitespace-nowrap text-gray-500">{r.started_at ? new Date(r.started_at).toLocaleString() : '—'}</td>
                       <td className="whitespace-nowrap text-gray-500">{r.ended_at ? new Date(r.ended_at).toLocaleString() : '—'}</td>

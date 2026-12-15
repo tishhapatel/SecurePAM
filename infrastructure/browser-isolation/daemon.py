@@ -226,16 +226,24 @@ class Session:
         # TMPDIR keeps Chromium's singleton dir inside the session dir (removed with it). The marker
         # follows every descendant, including Chromium's crashpad handler, which setsid()s out of
         # the process group, so stop() can find and kill whatever the session started.
-        env = {"DISPLAY": self.display, "HOME": self.dir, "TMPDIR": self.dir, "PATH": os.environ["PATH"],
-               "TZ": "UTC", SESSION_MARKER: self.sid}
+        env = {
+            "DISPLAY": self.display,
+            "HOME": self.dir,
+            "TMPDIR": self.dir,
+            "DBUS_SESSION_BUS_ADDRESS": "/dev/null",
+            "PATH": os.environ["PATH"],
+            "TZ": "UTC",
+            SESSION_MARKER: self.sid,
+        }
         self.procs.append(subprocess.Popen(["Xvfb", self.display, "-screen", "0", f"{WIDTH}x{HEIGHT}x24", "-nolisten", "tcp"],
                                            env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                            start_new_session=True))
         await asyncio.sleep(0.7)
         url = f"{spec['scheme']}://{spec['host']}:{spec['port']}{spec['path']}"
-        args = ["chromium", "--kiosk", "--no-first-run", "--no-default-browser-check", "--disable-extensions",
-                "--disable-sync", "--disable-background-networking", "--disable-component-update",
-                "--disable-dev-shm-usage", "--no-sandbox", "--password-store=basic",
+        args = ["chromium", "--kiosk", "--ozone-platform=x11", "--no-first-run", "--no-default-browser-check",
+                "--disable-extensions", "--disable-sync", "--disable-background-networking", "--disable-component-update",
+                "--disable-features=MediaRouter,OptimizationHints,Translate",
+                "--disable-dev-shm-usage", "--no-sandbox", "--disable-gpu", "--password-store=basic",
                 f"--user-data-dir={os.path.join(self.dir, 'profile')}",
                 f"--window-size={WIDTH},{HEIGHT}", "--window-position=0,0",
                 f"--proxy-server=http://127.0.0.1:{self.proxy_port}", "--proxy-bypass-list=<-loopback>",
@@ -286,7 +294,7 @@ class Session:
     async def watch(self, ttl: int) -> None:
         from urllib.parse import urlsplit
         registered = (self.spec["scheme"], self.spec["host"].lower(), self.spec["port"])
-        deadline = self.started + 45
+        deadline = self.started + 90
         while self.sid in SESSIONS:
             if time.time() - self.started > ttl:
                 log("session_expired_in_daemon", session=self.sid); await stop(self.sid); return

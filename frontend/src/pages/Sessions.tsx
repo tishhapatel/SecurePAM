@@ -271,9 +271,7 @@ export default function Sessions() {
                     <td>
                       {s.recording_status
                         ? <span className={RECORDING_BADGE[s.recording_status] ?? 'badge-neutral'}>{s.recording_status}</span>
-                        : s.protocol === 'HTTP' || s.protocol === 'HTTPS'
-                          ? <span className="text-xs text-gray-500" title="Isolated-browser sessions are not screen-recorded; their launch, egress denials and end are in the audit log">unavailable · events only</span>
-                          : <span className="text-xs text-gray-500">not required</span>}
+                        : <span className="text-xs text-gray-500">not required</span>}
                     </td>
                     <td className="text-right">
                       {LIVE_SESSION_STATUSES.has(s.status) && (

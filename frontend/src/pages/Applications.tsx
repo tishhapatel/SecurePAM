@@ -102,7 +102,25 @@ export default function Applications() {
   }
 
   function openEdit(app: Application) {
-    setForm(app);
+    setForm({
+      name: app.name,
+      description: app.description ?? '',
+      hostname: app.hostname,
+      port: app.port,
+      protocol: app.protocol,
+      environment: app.environment,
+      criticality: app.criticality,
+      access_mode: app.access_mode,
+      enabled: app.enabled,
+      approval_required: app.approval_required,
+      mfa_required: app.mfa_required,
+      recording_required: app.recording_required,
+      download_allowed: app.download_allowed,
+      upload_allowed: app.upload_allowed,
+      clipboard_allowed: app.clipboard_allowed,
+      session_timeout: app.session_timeout,
+      policy_id: app.policy_id,
+    });
     setFormError(null);
     setEditing(app);
   }
@@ -192,8 +210,8 @@ export default function Applications() {
                     <td>
                       {app.access_mode === 'ISOLATED_BROWSER'
                         ? app.recording_required
-                          ? <span className="badge-danger" title="Isolated-browser sessions cannot be screen-recorded, so launches of this application are refused">required · launches blocked</span>
-                          : <span className="text-xs text-gray-500" title="Not screen-recorded; launch, egress denials and session end are audited">unavailable · events only</span>
+                          ? <span className="badge-info" title="Isolated-browser sessions are screen-recorded to MP4 via FFmpeg">MP4 capture required</span>
+                          : <span className="text-xs text-gray-500" title="MP4 screen capture starts when enabled or required by policy">optional · MP4 capture</span>
                         : <span className="text-xs text-gray-500">{app.recording_required ? 'required' : 'not required'}</span>}
                     </td>
                     <td>
@@ -310,7 +328,7 @@ export default function Applications() {
               <Checkbox label="MFA required" checked={form.mfa_required} onChange={(v) => setForm({ ...form, mfa_required: v })} />
               <Checkbox label="Recording required" checked={form.recording_required} onChange={(v) => setForm({ ...form, recording_required: v })} />
               {form.access_mode === 'ISOLATED_BROWSER' && form.recording_required && (
-                <p className="col-span-2 text-xs text-amber-400">Isolated-browser sessions are not screen-recorded: with this set, every launch of this application is refused.</p>
+                <p className="w-full text-xs text-blue-400">Isolated-browser sessions are screen-recorded to MP4 via FFmpeg inside the sandbox runtime.</p>
               )}
               <Checkbox label="Download allowed" checked={form.download_allowed} onChange={(v) => setForm({ ...form, download_allowed: v })} />
               <Checkbox label="Upload allowed" checked={form.upload_allowed} onChange={(v) => setForm({ ...form, upload_allowed: v })} />

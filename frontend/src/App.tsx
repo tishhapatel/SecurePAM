@@ -36,10 +36,38 @@ export default function App() {
         }
       >
         <Route path="/" element={<Dashboard />} />
-        <Route path="/access-requests" element={<AccessRequests />} />
-        <Route path="/access-requests/new" element={<AccessRequestNew />} />
-        <Route path="/access-requests/:id" element={<AccessRequestDetail />} />
-        <Route path="/sessions" element={<Sessions />} />
+        <Route
+          path="/access-requests"
+          element={
+            <ProtectedRoute requiredPermissions={['access_requests:read', 'access_requests:read_own']}>
+              <AccessRequests />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/access-requests/new"
+          element={
+            <ProtectedRoute requiredPermissions={['access_requests:create']}>
+              <AccessRequestNew />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/access-requests/:id"
+          element={
+            <ProtectedRoute requiredPermissions={['access_requests:read', 'access_requests:read_own']}>
+              <AccessRequestDetail />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/sessions"
+          element={
+            <ProtectedRoute requiredPermissions={['sessions:read', 'sessions:read_own', 'sessions:create']}>
+              <Sessions />
+            </ProtectedRoute>
+          }
+        />
         <Route
           path="/admin/sessions"
           element={
@@ -48,8 +76,22 @@ export default function App() {
             </ProtectedRoute>
           }
         />
-        <Route path="/assets" element={<Assets />} />
-        <Route path="/applications" element={<Applications />} />
+        <Route
+          path="/assets"
+          element={
+            <ProtectedRoute requiredPermissions={['assets:read']}>
+              <Assets />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/applications"
+          element={
+            <ProtectedRoute requiredPermissions={['applications:read']}>
+              <Applications />
+            </ProtectedRoute>
+          }
+        />
         <Route
           path="/approvals"
           element={

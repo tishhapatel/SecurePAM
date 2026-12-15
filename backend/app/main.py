@@ -28,7 +28,7 @@ from app.api.v1.router import api_router
 from app.core.config import settings
 from app.core.logging import configure_logging, get_logger
 from app.database.session import async_session_factory, close_db, engine
-from app.services.keycloak_mfa_sync import sync_keycloak_mfa_failures, sync_keycloak_user_status
+from app.services.keycloak_mfa_sync import sync_keycloak_login_events, sync_keycloak_mfa_failures, sync_keycloak_user_status
 
 configure_logging()
 logger = get_logger(__name__)
@@ -45,6 +45,10 @@ async def _keycloak_mfa_sync_loop() -> None:
                     db,
                     lookback_hours=settings.KEYCLOAK_MFA_SYNC_LOOKBACK_HOURS,
                     stats=stats,
+                )
+                await sync_keycloak_login_events(
+                    db,
+                    lookback_hours=settings.KEYCLOAK_MFA_SYNC_LOOKBACK_HOURS,
                 )
                 if settings.KEYCLOAK_USER_SYNC_ENABLED:
                     await sync_keycloak_user_status(db)
@@ -412,7 +416,7 @@ app.include_router(api_router, prefix=settings.API_V1_PREFIX)
 if settings.PROMETHEUS_ENABLED:
     from prometheus_fastapi_instrumentator import Instrumentator
 
-    Instrumentator().instrument(app).expose(app, include_in_schema=False)
+    Instrumentator(should_group_status_codes=False).instrument(app).expose(app, include_in_schema=False)
 
 
 # --- Database Seeding ---
@@ -457,6 +461,25 @@ async def _seed_default_data(include_sample_targets: bool = False):
                     if role and all(p.id != existing.id for p in role.permissions):
                         role.permissions.append(existing)
                         added = True
+            viewer_role = (
+                await db.execute(
+                    select(Role)
+                    .options(selectinload(Role.permissions))
+                    .where(Role.name == "VIEWER")
+                )
+            ).scalar_one_or_none()
+            if not viewer_role:
+                viewer_role = Role(
+                    name="VIEWER",
+                    description="Read-only viewer with non-sensitive inventory metadata only",
+                    is_system=True,
+                )
+                for pn in ("dashboard:read", "assets:read"):
+                    p = (await db.execute(select(Permission).where(Permission.name == pn))).scalar_one_or_none()
+                    if p:
+                        viewer_role.permissions.append(p)
+                db.add(viewer_role)
+                added = True
             if added:
                 await db.commit()
             logger.info("Database already seeded")
@@ -594,7 +617,17 @@ async def _seed_default_data(include_sample_targets: bool = False):
             permissions["approvals:read"],
         ]
 
-        db.add_all([admin_role, operator_role, approver_role, auditor_role])
+        viewer_role = Role(
+            name="VIEWER",
+            description="Read-only viewer with non-sensitive inventory metadata only",
+            is_system=True,
+        )
+        viewer_role.permissions = [
+            permissions["dashboard:read"],
+            permissions["assets:read"],
+        ]
+
+        db.add_all([admin_role, operator_role, approver_role, auditor_role, viewer_role])
         await db.flush()
 
         # --- Create Dev Users (DEV_MODE only) ---
@@ -630,6 +663,14 @@ async def _seed_default_data(include_sample_targets: bool = False):
                 "password": "auditor123",
                 "mfa_enabled": True,
                 "role": auditor_role,
+            },
+            {
+                "username": "viewer",
+                "email": "viewer@securepam.local",
+                "full_name": "Rita Viewer",
+                "password": "viewer123",
+                "mfa_enabled": False,
+                "role": viewer_role,
             },
         ]
 

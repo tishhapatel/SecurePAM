@@ -16,7 +16,8 @@ import ipaddress
 import logging
 import socket
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+import http.cookies
 from typing import Dict, Optional, Tuple
 from urllib.parse import urlsplit
 
@@ -79,6 +80,7 @@ class StandardWebProxySession:
     download_allowed: bool = False
     upload_allowed: bool = False
     tls_pin_sha256: Optional[str] = None
+    upstream_cookies: dict[str, str] = field(default_factory=dict)
 
 
 def is_proxy_ip_allowed(ip_str: str) -> bool:
@@ -174,6 +176,8 @@ class StandardWebProxyGateway:
             k: v for k, v in headers.items() if k.lower() not in _HOP_BY_HOP_HEADERS and k.lower() != "cookie"
         }
         fwd_headers["Host"] = f"{entry.hostname}:{entry.port}" if entry.port not in (80, 443) else entry.hostname
+        if entry.upstream_cookies:
+            fwd_headers["Cookie"] = "; ".join(f"{ck}={cv}" for ck, cv in entry.upstream_cookies.items())
         if injected_headers:
             fwd_headers.update(injected_headers)
 
@@ -201,6 +205,19 @@ class StandardWebProxyGateway:
         content_disp = resp.headers.get("content-disposition", "")
         if "attachment" in content_disp.lower() and not entry.download_allowed:
             raise ProxyDestinationError("DOWNLOAD_NOT_ALLOWED", "File downloads are blocked for this application.")
+
+        for raw_sc in resp.headers.get_list("set-cookie"):
+            jar = http.cookies.SimpleCookie()
+            try:
+                jar.load(raw_sc)
+            except http.cookies.CookieError:
+                continue
+            for ck, morsel in jar.items():
+                max_age = str(morsel.get("max-age") or "").strip()
+                if max_age == "0" or morsel.value == "":
+                    entry.upstream_cookies.pop(ck, None)
+                else:
+                    entry.upstream_cookies[ck] = morsel.value
 
         resp_headers: dict[str, str] = {}
         for k, v in resp.headers.items():

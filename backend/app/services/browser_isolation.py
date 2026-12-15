@@ -168,7 +168,7 @@ class BrowserIsolationGateway:
         self._live[session_id] = live
         return live
 
-    async def wait_ready(self, session_id, timeout: float = 45.0) -> dict:
+    async def wait_ready(self, session_id, timeout: float = 90.0) -> dict:
         deadline = time.monotonic() + timeout
         state: dict = {}
         while time.monotonic() < deadline:

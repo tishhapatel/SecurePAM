@@ -2,9 +2,9 @@
 .SYNOPSIS
     SecurePAM status report for Windows environments.
 .DESCRIPTION
-    READ-ONLY health report for the whole SecurePAM environment on Windows.
+    READ-ONLY health report for the integrated SecurePAM Docker Compose environment.
     Changes nothing: no start/stop/restart, no writes, no secrets read or printed.
-    Every row is a real check (HTTP/TCP protocol response or Windows service/Docker container state).
+    Every row is a real check (HTTP/TCP protocol response or Docker container state).
 .PARAMETER NoColor
     Disable colored ANSI output.
 #>
@@ -20,7 +20,16 @@ if ($Help) {
 
 $ErrorActionPreference = "SilentlyContinue"
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$RepoRoot = Split-Path -Parent $ScriptDir
+. (Join-Path $ScriptDir "_common.ps1")
+$Paths = Get-SecurePamPaths -ScriptDir $ScriptDir
+$EnvMap = Read-EnvMap -EnvPath $Paths.EnvFile
+
+$PostgresPort     = [int](Get-EnvOrDefault -EnvMap $EnvMap -Key "POSTGRES_HOST_PORT" -Default "5433")
+$RedisPort        = [int](Get-EnvOrDefault -EnvMap $EnvMap -Key "REDIS_HOST_PORT" -Default "6380")
+$BackendPort      = [int](Get-EnvOrDefault -EnvMap $EnvMap -Key "BACKEND_PORT" -Default "8001")
+$NginxPort        = [int](Get-EnvOrDefault -EnvMap $EnvMap -Key "NGINX_HTTP_PORT" -Default "80")
+$PrometheusPort   = [int](Get-EnvOrDefault -EnvMap $EnvMap -Key "PROMETHEUS_PORT" -Default "19090")
+$WazuhIndexerPort = [int](Get-EnvOrDefault -EnvMap $EnvMap -Key "WAZUH_INDEXER_HOST_PORT" -Default "19200")
 
 $global:BadCount = 0
 
@@ -32,7 +41,7 @@ function Write-StateRow {
         [bool]$Managed = $true
     )
 
-    $padName = $Name.PadRight(35)
+    $padName = $Name.PadRight(36)
     $padState = $State.PadRight(10)
 
     if ($NoColor) {
@@ -56,203 +65,163 @@ function Write-StateRow {
     }
 }
 
-function Test-TcpPort {
-    param([string]$Address = "127.0.0.1", [int]$Port, [int]$TimeoutMs = 1500)
-    try {
-        $tcpClient = New-Object System.Net.Sockets.TcpClient
-        $connect = $tcpClient.BeginConnect($Address, $Port, $null, $null)
-        $wait = $connect.AsyncWaitHandle.WaitOne($TimeoutMs, $false)
-        if (-not $wait) {
-            $tcpClient.Close()
-            return $false
-        }
-        $tcpClient.EndConnect($connect)
-        $tcpClient.Close()
-        return $true
-    } catch {
-        return $false
-    }
-}
-
-function Test-HttpEndpoint {
-    param([string]$Url, [int]$TimeoutSec = 3)
-    try {
-        $resp = Invoke-WebRequest -Uri $Url -TimeoutSec $TimeoutSec -UseBasicParsing -ErrorAction Stop
-        return @{ StatusCode = $resp.StatusCode; Content = $resp.Content }
-    } catch {
-        if ($_.Exception.Response) {
-            return @{ StatusCode = [int]$_.Exception.Response.StatusCode; Content = "" }
-        }
-        return $null
+function Show-ContainerState {
+    param([string]$Label, [string]$ContainerName, [bool]$Managed = $true)
+    $st = Get-ContainerHealthState -ContainerName $ContainerName
+    if (-not $st.Exists) {
+        Write-StateRow $Label "stopped" "container $ContainerName missing" $Managed
+    } elseif ($st.Status -eq "running" -and ($st.Health -eq "healthy" -or $st.Health -eq "none")) {
+        Write-StateRow $Label "healthy" "$ContainerName ($($st.Health))" $Managed
+    } elseif ($st.Status -eq "running") {
+        Write-StateRow $Label "degraded" "$ContainerName status=$($st.Status) health=$($st.Health)" $Managed
+    } else {
+        Write-StateRow $Label "stopped" "$ContainerName status=$($st.Status)" $Managed
     }
 }
 
 Write-Host "SecurePAM Status (Windows) - $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"
-Write-Host ("-" * 85)
+Write-Host ("-" * 88)
 Write-Host "Infrastructure"
 
-# 1. Docker engine
-$dockerCmd = Get-Command docker -ErrorAction SilentlyContinue
-if (-not $dockerCmd) {
-    Write-StateRow "Docker engine" "unknown" "docker CLI not found in PATH" $true
+$dockerVer = & docker info --format '{{.ServerVersion}}' 2>$null
+if ($LASTEXITCODE -eq 0 -and $dockerVer) {
+    Write-StateRow "Docker engine" "healthy" "engine $($dockerVer.Trim())" $true
 } else {
-    try {
-        $dockerVer = & docker info --format '{{.ServerVersion}}' 2>$null
-        if ($dockerVer) {
-            Write-StateRow "Docker engine" "healthy" "engine $dockerVer" $true
-        } else {
-            Write-StateRow "Docker engine" "stopped" "Docker daemon is not running" $true
-        }
-    } catch {
-        Write-StateRow "Docker engine" "stopped" "Docker daemon is not answering" $true
-    }
+    Write-StateRow "Docker engine" "stopped" "Docker daemon not answering" $true
 }
 
-# 2. PostgreSQL
-$pgPortOpen = Test-TcpPort -Port 5432
-$pgService = Get-Service -Name "*postgres*" -ErrorAction SilentlyContinue | Select-Object -First 1
-if ($pgPortOpen) {
-    $detail = "accepting TCP connections on 5432"
-    if ($pgService) { $detail += " (Service: $($pgService.Name) is $($pgService.Status))" }
-    Write-StateRow "PostgreSQL (port 5432)" "healthy" $detail $true
-} elseif ($pgService) {
-    Write-StateRow "PostgreSQL (port 5432)" "stopped" "Windows service $($pgService.Name) status: $($pgService.Status)" $true
+if (Test-TcpPort -Port $PostgresPort) {
+    $pg = Get-ContainerHealthState "securepam-postgres"
+    Write-StateRow "PostgreSQL :$PostgresPort" $(if ($pg.Health -eq "healthy") { "healthy" } else { "degraded" }) "TCP open, container health=$($pg.Health)" $true
 } else {
-    Write-StateRow "PostgreSQL (port 5432)" "stopped" "Port 5432 closed; no native service detected" $true
+    Write-StateRow "PostgreSQL :$PostgresPort" "stopped" "port $PostgresPort closed" $true
 }
 
-# 3. Redis
-$redisPortOpen = Test-TcpPort -Port 6379
-$redisService = Get-Service -Name "*redis*" -ErrorAction SilentlyContinue | Select-Object -First 1
-if ($redisPortOpen) {
-    $detail = "accepting TCP connections on 6379"
-    if ($redisService) { $detail += " (Service: $($redisService.Name) is $($redisService.Status))" }
-    Write-StateRow "Redis (port 6379)" "healthy" $detail $true
-} elseif ($redisService) {
-    Write-StateRow "Redis (port 6379)" "stopped" "Windows service $($redisService.Name) status: $($redisService.Status)" $true
+if (Test-TcpPort -Port $RedisPort) {
+    $rd = Get-ContainerHealthState "securepam-redis"
+    Write-StateRow "Redis :$RedisPort" $(if ($rd.Health -eq "healthy") { "healthy" } else { "degraded" }) "TCP open, container health=$($rd.Health)" $true
 } else {
-    Write-StateRow "Redis (port 6379)" "stopped" "Port 6379 closed; no native service detected" $true
+    Write-StateRow "Redis :$RedisPort" "stopped" "port $RedisPort closed" $true
 }
 
-# 4. OpenBao staging (:18210)
-$baoPortOpen = Test-TcpPort -Port 18210
-if ($baoPortOpen) {
-    Write-StateRow "OpenBao staging :18210 (TLS)" "healthy" "port 18210 listening" $true
+$baoHealth = Test-HttpEndpoint -Url "https://127.0.0.1:8200/v1/sys/health" -TimeoutSec 8
+if ($baoHealth -and $baoHealth.StatusCode -eq 200) {
+    Write-StateRow "OpenBao :8200" "healthy" "initialized and unsealed (HTTP 200)" $true
+} elseif ($baoHealth -and $baoHealth.StatusCode -eq 503) {
+    Write-StateRow "OpenBao :8200" "sealed" "OpenBao is sealed (HTTP 503)" $true
+} elseif (Test-TcpPort -Port 8200) {
+    Write-StateRow "OpenBao :8200" "degraded" "port 8200 open, status=$($baoHealth.StatusCode)" $true
 } else {
-    Write-StateRow "OpenBao staging :18210 (TLS)" "stopped" "port 18210 closed" $true
+    Write-StateRow "OpenBao :8200" "stopped" "port 8200 closed" $true
 }
 
-# 5. Keycloak (:8080)
-$kcHttp = Test-HttpEndpoint -Url "http://localhost:8080/realms/securepam" -TimeoutSec 3
-if ($kcHttp -and ($kcHttp.StatusCode -eq 200)) {
+$kcHttp = Test-HttpEndpoint -Url "http://localhost:8080/realms/securepam" -TimeoutSec 8
+if ($kcHttp -and $kcHttp.StatusCode -eq 200) {
     Write-StateRow "Keycloak :8080" "healthy" "realm 'securepam' answers (HTTP 200)" $true
 } elseif (Test-TcpPort -Port 8080) {
-    Write-StateRow "Keycloak :8080" "degraded" "port 8080 open but realm URL returned HTTP $($kcHttp.StatusCode)" $true
+    Write-StateRow "Keycloak :8080" "degraded" "port 8080 open, HTTP $($kcHttp.StatusCode)" $true
 } else {
     Write-StateRow "Keycloak :8080" "stopped" "port 8080 closed" $true
 }
 
-# 6. Guacamole guacd (:4822) & web app (:8081)
-if (Test-TcpPort -Port 4822) {
-    Write-StateRow "guacd :4822" "healthy" "accepts connections on 4822" $true
-} else {
-    Write-StateRow "guacd :4822" "stopped" "port 4822 closed" $true
-}
+Show-ContainerState "Guacamole guacd" "securepam-guacd" $true
 
-$guacHttp = Test-HttpEndpoint -Url "http://127.0.0.1:8081/guacamole/" -TimeoutSec 3
-if ($guacHttp -and ($guacHttp.StatusCode -eq 200)) {
-    Write-StateRow "Guacamole :8081" "healthy" "web app answers (HTTP 200)" $true
+$guacHttp = Test-HttpEndpoint -Url "http://127.0.0.1:8081/guacamole/" -TimeoutSec 8
+if ($guacHttp -and $guacHttp.StatusCode -eq 200) {
+    Write-StateRow "Guacamole web :8081" "healthy" "web app answers (HTTP 200)" $true
 } elseif (Test-TcpPort -Port 8081) {
-    Write-StateRow "Guacamole :8081" "degraded" "port 8081 open but /guacamole/ returned HTTP $($guacHttp.StatusCode)" $true
+    Write-StateRow "Guacamole web :8081" "degraded" "port 8081 open, HTTP $($guacHttp.StatusCode)" $true
 } else {
-    Write-StateRow "Guacamole :8081" "stopped" "port 8081 closed" $true
+    Write-StateRow "Guacamole web :8081" "stopped" "port 8081 closed" $true
 }
 
-# 7. Browser isolation (:6090)
-$isoHttp = Test-HttpEndpoint -Url "http://127.0.0.1:6090/health" -TimeoutSec 2
-if ($isoHttp -and ($isoHttp.StatusCode -eq 200)) {
+$isoHttp = Test-HttpEndpoint -Url "http://127.0.0.1:6090/health" -TimeoutSec 8
+if ($isoHttp -and $isoHttp.StatusCode -eq 200) {
     Write-StateRow "Browser isolation :6090" "healthy" "daemon /health answers OK" $true
 } elseif (Test-TcpPort -Port 6090) {
-    Write-StateRow "Browser isolation :6090" "degraded" "port 6090 open but /health not reporting 200" $true
+    Write-StateRow "Browser isolation :6090" "degraded" "port 6090 open, HTTP $($isoHttp.StatusCode)" $true
 } else {
     Write-StateRow "Browser isolation :6090" "stopped" "port 6090 closed" $true
 }
 
-Write-Host "Applications"
-
-# 8. Backend :8000 (standard dev port)
-$be8000 = Test-HttpEndpoint -Url "http://127.0.0.1:8000/health/ready" -TimeoutSec 3
-if ($be8000 -and ($be8000.StatusCode -eq 200)) {
-    Write-StateRow "Backend :8000 (dev api)" "healthy" "/health/ready ok" $true
-} elseif (Test-TcpPort -Port 8000) {
-    Write-StateRow "Backend :8000 (dev api)" "degraded" "port 8000 open but /health/ready returned $($be8000.StatusCode)" $true
+$ngxHttp = Test-HttpEndpoint -Url "http://127.0.0.1:${NginxPort}/health" -TimeoutSec 8
+if ($ngxHttp -and $ngxHttp.StatusCode -eq 200) {
+    $ngxTls = Test-HttpEndpoint -Url "https://127.0.0.1/health" -TimeoutSec 8
+    $tlsNote = if ($ngxTls -and $ngxTls.StatusCode -eq 200) { "/health OK (HTTP + HTTPS)" } else { "/health OK" }
+    Write-StateRow "NGINX Gateway :$NginxPort/:443" "healthy" $tlsNote $true
+} elseif (Test-TcpPort -Port $NginxPort) {
+    Write-StateRow "NGINX Gateway :$NginxPort/:443" "degraded" "port $NginxPort open, HTTP $($ngxHttp.StatusCode)" $true
 } else {
-    Write-StateRow "Backend :8000 (dev api)" "stopped" "nothing listening on 8000" $true
+    Write-StateRow "NGINX Gateway :$NginxPort/:443" "stopped" "port $NginxPort closed" $true
 }
 
-# 9. Frontend :3000 (standard dev port)
-$fe3000 = Test-HttpEndpoint -Url "http://127.0.0.1:3000/" -TimeoutSec 3
-if ($fe3000 -and ($fe3000.StatusCode -eq 200)) {
-    Write-StateRow "Frontend :3000 -> 8000" "healthy" "Vite app page loads on 3000" $true
-} elseif (Test-TcpPort -Port 3000) {
-    Write-StateRow "Frontend :3000 -> 8000" "degraded" "port 3000 open but returned $($fe3000.StatusCode)" $true
+Write-Host "Applications & Lab Targets"
+
+$beHttp = Test-HttpEndpoint -Url "http://127.0.0.1:${BackendPort}/health/ready" -TimeoutSec 8
+if ($beHttp -and $beHttp.StatusCode -eq 200) {
+    Write-StateRow "Backend API :$BackendPort" "healthy" "/health/ready OK" $true
+} elseif (Test-TcpPort -Port $BackendPort) {
+    Write-StateRow "Backend API :$BackendPort" "degraded" "port $BackendPort open, HTTP $($beHttp.StatusCode)" $true
 } else {
-    Write-StateRow "Frontend :3000 -> 8000" "stopped" "nothing listening on 3000" $true
+    Write-StateRow "Backend API :$BackendPort" "stopped" "port $BackendPort closed" $true
 }
 
-# 10. Backend :8001 (optional staging)
-$be8001 = Test-HttpEndpoint -Url "http://127.0.0.1:8001/health/ready" -TimeoutSec 2
-if ($be8001 -and ($be8001.StatusCode -eq 200)) {
-    Write-StateRow "Backend :8001 (dev login)" "healthy" "/health/ready ok" $false
-} elseif (Test-TcpPort -Port 8001) {
-    Write-StateRow "Backend :8001 (dev login)" "degraded" "port 8001 open" $false
-} else {
-    Write-StateRow "Backend :8001 (dev login)" "stopped" "optional staging instance" $false
-}
-
-# 11. Frontend :3001 (optional staging)
-$fe3001 = Test-HttpEndpoint -Url "http://127.0.0.1:3001/" -TimeoutSec 2
-if ($fe3001 -and ($fe3001.StatusCode -eq 200)) {
-    Write-StateRow "Frontend :3001 -> 8001" "healthy" "Vite app page loads on 3001" $false
-} elseif (Test-TcpPort -Port 3001) {
-    Write-StateRow "Frontend :3001 -> 8001" "degraded" "port 3001 open" $false
-} else {
-    Write-StateRow "Frontend :3001 -> 8001" "stopped" "optional staging instance" $false
-}
-
-# 10. Backend :8002
-$be8002 = Test-HttpEndpoint -Url "http://127.0.0.1:8002/health/ready" -TimeoutSec 3
-if ($be8002 -and ($be8002.StatusCode -eq 200)) {
-    Write-StateRow "Backend :8002 (Keycloak MFA)" "healthy" "/health/ready ok" $true
-} elseif (Test-TcpPort -Port 8002) {
-    Write-StateRow "Backend :8002 (Keycloak MFA)" "degraded" "port 8002 open but /health/ready returned $($be8002.StatusCode)" $true
-} else {
-    Write-StateRow "Backend :8002 (Keycloak MFA)" "stopped" "nothing listening on 8002" $true
-}
-
-# 11. Frontend :3002
-$fe3002 = Test-HttpEndpoint -Url "http://127.0.0.1:3002/" -TimeoutSec 3
-if ($fe3002 -and ($fe3002.StatusCode -eq 200)) {
-    Write-StateRow "Frontend :3002 -> 8002" "healthy" "Vite app page loads on 3002" $true
+$feHttp = Test-HttpEndpoint -Url "http://127.0.0.1:3002/" -TimeoutSec 8
+if ($feHttp -and $feHttp.StatusCode -eq 200) {
+    Write-StateRow "Frontend UI :3002" "healthy" "Vite UI responds (HTTP 200)" $true
 } elseif (Test-TcpPort -Port 3002) {
-    Write-StateRow "Frontend :3002 -> 8002" "degraded" "port 3002 open but returned $($fe3002.StatusCode)" $true
+    Write-StateRow "Frontend UI :3002" "degraded" "port 3002 open, HTTP $($feHttp.StatusCode)" $true
 } else {
-    Write-StateRow "Frontend :3002 -> 8002" "stopped" "nothing listening on 3002" $true
+    Write-StateRow "Frontend UI :3002" "stopped" "port 3002 closed" $true
 }
 
-Write-Host "Informational"
-$baoDevHttp = Test-HttpEndpoint -Url "http://127.0.0.1:18200/v1/sys/health" -TimeoutSec 2
-if ($baoDevHttp -and ($baoDevHttp.StatusCode -eq 200)) {
-    Write-StateRow "OpenBao dev :18200" "healthy" "dev instance answering" $false
+Show-ContainerState "Linux Prod (SSH)" "securepam-linux-prod" $true
+Show-ContainerState "Linux Dev (SSH)" "securepam-linux-dev" $true
+Show-ContainerState "Internal Admin Portal" "securepam-internal-admin-portal" $true
+Show-ContainerState "Sensitive Finance Portal" "securepam-sensitive-finance-portal" $true
+
+Write-Host "Monitoring & SIEM"
+
+$promHttp = Test-HttpEndpoint -Url "http://127.0.0.1:${PrometheusPort}/-/healthy" -TimeoutSec 8
+if ($promHttp -and $promHttp.StatusCode -eq 200) {
+    Write-StateRow "Prometheus :$PrometheusPort" "healthy" "/-/healthy OK" $true
+} elseif (Test-TcpPort -Port $PrometheusPort) {
+    Write-StateRow "Prometheus :$PrometheusPort" "degraded" "port $PrometheusPort open, HTTP $($promHttp.StatusCode)" $true
 } else {
-    Write-StateRow "OpenBao dev :18200" "stopped" "not running (optional dev instance)" $false
+    Write-StateRow "Prometheus :$PrometheusPort" "stopped" "port $PrometheusPort closed" $true
 }
 
-Write-Host ("-" * 85)
+$grafHttp = Test-HttpEndpoint -Url "http://127.0.0.1:3003/api/health" -TimeoutSec 8
+if ($grafHttp -and $grafHttp.StatusCode -eq 200) {
+    Write-StateRow "Grafana :3003" "healthy" "/api/health OK" $true
+} elseif (Test-TcpPort -Port 3003) {
+    Write-StateRow "Grafana :3003" "degraded" "port 3003 open, HTTP $($grafHttp.StatusCode)" $true
+} else {
+    Write-StateRow "Grafana :3003" "stopped" "port 3003 closed" $true
+}
+
+if (Test-TcpPort -Port $WazuhIndexerPort) {
+    Show-ContainerState "Wazuh Indexer :$WazuhIndexerPort" "securepam-wazuh-indexer" $true
+} else {
+    Write-StateRow "Wazuh Indexer :$WazuhIndexerPort" "stopped" "port $WazuhIndexerPort closed" $true
+}
+
+Show-ContainerState "Wazuh Manager" "securepam-wazuh-manager" $true
+
+$wdHttp = Test-HttpEndpoint -Url "https://127.0.0.1:5601/api/status" -TimeoutSec 8
+if ($wdHttp -and ($wdHttp.StatusCode -eq 200 -or $wdHttp.StatusCode -eq 401 -or $wdHttp.StatusCode -eq 302)) {
+    Write-StateRow "Wazuh Dashboard :5601" "healthy" "HTTPS responds (HTTP $($wdHttp.StatusCode))" $true
+} elseif (Test-TcpPort -Port 5601) {
+    Write-StateRow "Wazuh Dashboard :5601" "degraded" "port 5601 open, HTTPS not ready" $true
+} else {
+    Write-StateRow "Wazuh Dashboard :5601" "stopped" "port 5601 closed" $true
+}
+
+Write-Host ("-" * 88)
 if ($global:BadCount -eq 0) {
     Write-Host "All managed components are healthy." -ForegroundColor Green
     exit 0
 } else {
-    Write-Host "$($global:BadCount) managed component(s) not healthy. Start with: .\scripts\start-securepam.ps1" -ForegroundColor Yellow
+    Write-Host "$($global:BadCount) managed component(s) not healthy. Run: .\scripts\start-demo.ps1" -ForegroundColor Yellow
     exit 1
 }

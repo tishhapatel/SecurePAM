@@ -113,6 +113,18 @@ async def dev_login(
     user = result.scalar_one_or_none()
 
     if not user or not user.hashed_password:
+        await write_audit_log(
+            db,
+            actor=None,
+            action="AUTH_FAILURE",
+            target_type="auth",
+            target_id=body.username,
+            source_ip=client_ip(request),
+            result="FAILURE",
+            severity="MEDIUM",
+            metadata={"reason": "INVALID_CREDENTIALS", "mode": "dev"},
+        )
+        await db.commit()
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid username or password",
@@ -124,6 +136,17 @@ async def dev_login(
             update(User)
             .where(User.id == user.id)
             .values(failed_login_count=User.failed_login_count + 1)
+        )
+        await write_audit_log(
+            db,
+            actor=user,
+            action="AUTH_FAILURE",
+            target_type="auth",
+            target_id=str(user.id),
+            source_ip=client_ip(request),
+            result="FAILURE",
+            severity="MEDIUM",
+            metadata={"reason": "INVALID_PASSWORD", "mode": "dev"},
         )
         await db.commit()
 
@@ -151,15 +174,26 @@ async def dev_login(
     refresh_token = create_dev_refresh_token(subject=user.username)
 
     # Update last login
-    client_ip = request.client.host if request.client else None
+    src_ip = client_ip(request)
     await db.execute(
         update(User)
         .where(User.id == user.id)
         .values(
             last_login=datetime.now(timezone.utc),
-            last_login_ip=client_ip,
+            last_login_ip=src_ip,
             failed_login_count=0,
         )
+    )
+    await write_audit_log(
+        db,
+        actor=user,
+        action="USER_LOGIN",
+        target_type="auth",
+        target_id=str(user.id),
+        source_ip=src_ip,
+        result="SUCCESS",
+        severity="INFO",
+        metadata={"mode": "dev"},
     )
     await db.commit()
 

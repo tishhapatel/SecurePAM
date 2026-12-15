@@ -21,16 +21,17 @@ public class SecurePamOtpEventListenerProvider
             return;
         }
 
-        if (!"invalid_user_credentials".equals(event.getError())) {
-            return;
-        }
-
-        Map<String, String> details = event.getDetails();
-
-        if (details == null
-                || details.get("selected_credential_id") == null
-                || details.get("selected_credential_id").isBlank()) {
-            return;
+        boolean mfaFailure = "invalid_email_otp".equals(event.getError());
+        if (!mfaFailure) {
+            if (!"invalid_user_credentials".equals(event.getError())) {
+                return;
+            }
+            Map<String, String> details = event.getDetails();
+            if (details == null
+                    || details.get("selected_credential_id") == null
+                    || details.get("selected_credential_id").isBlank()) {
+                return;
+            }
         }
 
         LOGGER.warning(

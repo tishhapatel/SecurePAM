@@ -46,6 +46,27 @@
           "refId": "A"
         }
       ]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Average Session Duration (s)",
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 24,
+        "h": 6
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "securepam_session_duration_avg_seconds",
+          "refId": "A"
+        }
+      ]
     }
   ]
 }

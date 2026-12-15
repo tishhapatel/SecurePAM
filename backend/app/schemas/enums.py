@@ -60,6 +60,7 @@ class RoleName(str, Enum):
     OPERATOR = "OPERATOR"
     APPROVER = "APPROVER"
     AUDITOR = "AUDITOR"
+    VIEWER = "VIEWER"
 
 
 class DayOfWeek(str, Enum):

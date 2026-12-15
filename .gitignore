@@ -55,6 +55,9 @@ frontend/build/
 # --- Docker ---
 docker-compose.override.yml
 
+# --- Backups ---
+backups/
+
 # --- Data ---
 data/
 recordings/
@@ -106,3 +109,17 @@ id_ed25519*
 # Secret-bearing Keycloak realm exports and local handoff packages
 *-realm.json
 SecurePAM_keycloak_Package.*
+
+# Protected local demonstration credentials (never commit)
+.demo-credentials.local.md
+*.local.md
+
+# Local internal TLS private keys and generated PKI material
+infrastructure/certs/
+infrastructure/openbao/tls/
+infrastructure/nginx/tls/
+*.key
+*.pem
+
+# Local complete backup archives
+*.zip

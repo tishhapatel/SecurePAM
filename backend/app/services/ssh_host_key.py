@@ -55,6 +55,7 @@ class SSHHostKeyValidator:
         self._known_hosts_data = known_hosts_data
         self._known_hosts_path = known_hosts_path
         self._cached_known_hosts: Optional[asyncssh.SSHKnownHosts] = None
+        self._cached_file_stat: Optional[tuple[int, int]] = None
 
         if known_hosts_data:
             try:
@@ -63,15 +64,20 @@ class SSHHostKeyValidator:
                 raise SSHHostKeyStorageError(f"Failed to parse known_hosts data: {exc}") from exc
 
     def _get_file_known_hosts(self) -> Optional[asyncssh.SSHKnownHosts]:
-        if self._cached_known_hosts is not None:
+        if self._known_hosts_data is not None and self._cached_known_hosts is not None:
             return self._cached_known_hosts
 
         path = self._known_hosts_path or os.environ.get("SECUREPAM_KNOWN_HOSTS_PATH")
         if path and os.path.isfile(path):
             try:
+                st = os.stat(path)
+                sig = (st.st_mtime_ns, st.st_size)
+                if self._cached_known_hosts is not None and self._cached_file_stat == sig:
+                    return self._cached_known_hosts
                 with open(path, "r", encoding="utf-8") as f:
                     content = f.read()
                 self._cached_known_hosts = asyncssh.import_known_hosts(content)
+                self._cached_file_stat = sig
                 return self._cached_known_hosts
             except Exception as exc:
                 raise SSHHostKeyStorageError(f"Failed to read known_hosts file at {path}: {exc}") from exc

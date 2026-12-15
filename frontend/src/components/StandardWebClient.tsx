@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ExternalLink, Globe, ShieldCheck } from 'lucide-react';
+import apiClient from '@/api/client';
 import SessionWatermark from '@/components/SessionWatermark';
 
 export type StandardWebClientState = 'connecting' | 'connected' | 'closed' | 'error';
@@ -41,11 +42,16 @@ export default function StandardWebClient({
     const socket = new WebSocket(`${scheme}://${window.location.host}/api/v1/sessions/web-proxy/${sessionId}/ws`);
 
     socket.onopen = () => socket.send(JSON.stringify({ type: 'auth', ticket }));
-    socket.onmessage = (event) => {
+    socket.onmessage = async (event) => {
       try {
         const msg = JSON.parse(event.data);
         if (msg.type === 'ready') {
-          report('connected', `Connected to ${applicationName ?? 'application'} via STANDARD_PROXY gateway.`);
+          try {
+            await apiClient.post(`/sessions/web-proxy/${sessionId}/browser-session`, null, { withCredentials: true });
+            report('connected', `Connected to ${applicationName ?? 'application'} via STANDARD_PROXY gateway.`);
+          } catch {
+            report('error', 'Failed to establish authenticated web proxy browser cookie.');
+          }
         }
       } catch {
         // ignore non-json control frames

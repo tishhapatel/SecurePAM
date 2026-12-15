@@ -8,20 +8,24 @@ Standard Web Access Gateway (STANDARD_PROXY) endpoints.
 """
 
 import asyncio
+import hashlib
+import hmac
 import json
+import time
 import uuid
 from datetime import datetime, timezone
 from typing import Optional
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, WebSocket, WebSocketDisconnect, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.audit import client_ip, write_audit_log
 from app.core.config import settings
-from app.core.deps import PermissionChecker, check_step_up_mfa, get_current_active_user, get_db
+from app.core.deps import PermissionChecker, check_step_up_mfa, get_current_active_user, get_current_user, get_db
 from app.core.security import generate_session_number
 from app.database.session import async_session_factory
 from app.models.access_request import AccessRequest
@@ -42,6 +46,65 @@ from app.services.web_proxy_gateway import (
 
 router = APIRouter(prefix="/sessions", tags=["Standard web proxy sessions"])
 _jit = JITService()
+_optional_bearer = HTTPBearer(auto_error=False)
+_PROXY_COOKIE_NAME = "pam_web_proxy"
+
+
+def _sign_proxy_cookie(*, session_id: uuid.UUID, user_id: uuid.UUID, exp: int) -> str:
+    payload = f"{session_id}:{user_id}:{exp}"
+    sig = hmac.new(settings.SECRET_KEY.encode("utf-8"), payload.encode("utf-8"), hashlib.sha256).hexdigest()
+    return f"{payload}:{sig}"
+
+
+def _verify_proxy_cookie(token: str, expected_session_id: uuid.UUID) -> Optional[uuid.UUID]:
+    parts = token.split(":")
+    if len(parts) != 4:
+        return None
+    sid_s, uid_s, exp_s, sig = parts
+    try:
+        sid = uuid.UUID(sid_s)
+        uid = uuid.UUID(uid_s)
+        exp = int(exp_s)
+    except (ValueError, TypeError):
+        return None
+    if sid != expected_session_id or exp < int(time.time()):
+        return None
+    expected = hmac.new(
+        settings.SECRET_KEY.encode("utf-8"),
+        f"{sid}:{uid}:{exp}".encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+    if not hmac.compare_digest(sig, expected):
+        return None
+    return uid
+
+
+async def _resolve_proxy_request_user(
+    session_id: uuid.UUID,
+    request: Request,
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(_optional_bearer),
+    db: AsyncSession = Depends(get_db),
+) -> User:
+    if credentials is not None:
+        return await get_current_user(request=request, credentials=credentials, db=db)
+
+    cookie_val = request.cookies.get(_PROXY_COOKIE_NAME, "")
+    if cookie_val:
+        uid = _verify_proxy_cookie(cookie_val, session_id)
+        if uid is not None:
+            user = (
+                await db.execute(
+                    select(User).where(User.id == uid, User.is_active == True, User.is_deleted == False)  # noqa: E712
+                )
+            ).scalar_one_or_none()
+            if user is not None:
+                return user
+
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Authentication required",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
 
 
 class WebProxyLaunch(BaseModel):
@@ -244,6 +307,32 @@ async def _authorize_proxy_request(
     return session, app_row, entry
 
 
+@router.post("/web-proxy/{session_id}/browser-session")
+async def authorize_web_proxy_browser_session(
+    session_id: uuid.UUID,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+    gateway: StandardWebProxyGateway = Depends(get_web_proxy_gateway),
+):
+    """Mint a session-path-scoped HttpOnly cookie so proxied iframes/tabs authenticate safely."""
+    try:
+        session, _, _ = await _authorize_proxy_request(db, session_id, current_user, gateway)
+    except ProxyDestinationError as exc:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, exc.detail)
+    exp = int(time.time()) + 900
+    cookie_val = _sign_proxy_cookie(session_id=session.id, user_id=current_user.id, exp=exp)
+    response.set_cookie(
+        key=_PROXY_COOKIE_NAME,
+        value=cookie_val,
+        max_age=900,
+        path=f"/api/v1/sessions/web-proxy/{session.id}/http",
+        httponly=True,
+        samesite="lax",
+    )
+    return {"ok": True}
+
+
 @router.api_route(
     "/web-proxy/{session_id}/http",
     methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"],
@@ -257,7 +346,7 @@ async def proxy_standard_web_request(
     request: Request,
     subpath: str = "",
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(_resolve_proxy_request_user),
     gateway: StandardWebProxyGateway = Depends(get_web_proxy_gateway),
 ):
     """Reverse-proxy a registered application HTTP(S) request via its server-side pinned IP."""
