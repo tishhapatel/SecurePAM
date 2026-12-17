@@ -1,0 +1,46 @@
+digraph Docker_Net {
+  
+  graph [fontname="Segoe UI", fontsize=11, bgcolor="white", pad="0.35", nodesep="0.45", ranksep="0.65", splines=polyline, compound=true];
+  node  [fontname="Segoe UI", fontsize=10, shape=box, style="rounded,filled", penwidth=1.4, margin="0.16,0.10"];
+  edge  [fontname="Segoe UI", fontsize=8.5, penwidth=1.3, arrowsize=0.75];
+
+  rankdir=TB;
+  label="Figure 4.4: SecurePAM Docker Compose Deployment & Network Segmentation Architecture";
+  labelloc=t; fontsize=13;
+
+  subgraph cluster_host {
+    label="Windows 11 Host Loopback Bindings (127.0.0.1 Only — Zero 0.0.0.0 Public Exposure)"; style="rounded,dashed"; color="#475569";
+    ports [label="NGINX :80/:443 | Frontend :3002 | Backend :8001 | Keycloak :8080 | OpenBao :8200\nPostgres :5433 | Redis :6380 | Guacamole :8081 | Isolation API :6090\nPrometheus :19090 | Grafana :3003 | Wazuh Dashboard :5601 | Indexer :19200 | Manager :55000", fillcolor="#F1F5F9", color="#475569"];
+  }
+
+  subgraph cluster_net1 {
+    label="Network 1: securepam_securepam-net (Bridge — Control Plane & Web Services)"; style="rounded,filled"; fillcolor="#F0FDFA"; color="#0D9488";
+    n1_core [label="nginx | frontend | backend | postgres | redis"];
+    n1_id [label="keycloak | keycloak-postgres | openbao | openbao-init"];
+    n1_web [label="browser-isolation | internal-admin-portal | sensitive-finance-portal | guacd | guacamole"];
+    n1_obs [label="prometheus | grafana | wazuh-indexer | wazuh-manager | wazuh-dashboard"];
+  }
+
+  subgraph cluster_net2 {
+    label="Network 2: securepam_ssh-lab-net (172.29.0.0/24 — Isolated SSH Targets, No Host Ports)"; style="rounded,filled"; fillcolor="#ECFDF5"; color="#059669";
+    n2_be [label="securepam-backend (Dual-Homed Gateway)"];
+    n2_t1 [label="securepam-linux-prod (172.29.0.11:22)"];
+    n2_t2 [label="securepam-linux-dev (172.29.0.12:22)"];
+    n2_t3 [label="securepam-ssh-target (172.29.0.10:22)"];
+  }
+
+  subgraph cluster_net3 {
+    label="Network 3: securepam_wazuh-agent-net (Dedicated Endpoint Telemetry Plane)"; style="rounded,filled"; fillcolor="#FFF1F2"; color="#E11D48";
+    n3_mgr [label="wazuh.manager (:1514 / :1515)"];
+    n3_a1 [label="linux-prod Agent (Active)"];
+    n3_a2 [label="linux-dev Agent (Active)"];
+  }
+
+  ports -> n1_core [label="127.0.0.1 Port Mapping"];
+  n1_core -> n2_be [label="Gateway Bridge", style=dashed];
+  n2_be -> n2_t1 [label="SSH + known_hosts"];
+  n2_be -> n2_t2 [label="SSH + known_hosts"];
+  n2_be -> n2_t3 [label="SSH"];
+  n3_a1 -> n3_mgr [label="OSSEC Encrypted Telemetry"];
+  n3_a2 -> n3_mgr [label="OSSEC Encrypted Telemetry"];
+}

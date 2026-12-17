@@ -1,0 +1,20 @@
+digraph Research_Methodology {
+  
+  graph [fontname="Segoe UI", fontsize=11, bgcolor="white", pad="0.35", nodesep="0.45", ranksep="0.65", splines=polyline, compound=true];
+  node  [fontname="Segoe UI", fontsize=10, shape=box, style="rounded,filled", penwidth=1.4, margin="0.16,0.10"];
+  edge  [fontname="Segoe UI", fontsize=8.5, penwidth=1.3, arrowsize=0.75];
+
+  rankdir=LR;
+  label="Figure 1.1: Design Science Research (DSR) & Iterative Experimental Evaluation Methodology";
+  labelloc=t; fontsize=13;
+
+  s1 [label="1. Problem Identification\nSMB PAM Cost, Standing Creds,\nLack of Session Visibility", fillcolor="#EFF6FF", color="#2563EB"];
+  s2 [label="2. Literature & Gap Analysis\nNIST SP 800-207, RBAC/RAdAC,\nCommercial vs OSS PAM", fillcolor="#EEF2FF", color="#4F46E5"];
+  s3 [label="3. Artifact Design\nZero-Trust Architecture,\nDeterministic Risk & Policy Engines", fillcolor="#F0FDFA", color="#0D9488"];
+  s4 [label="4. Prototype Integration\n21 Docker Services, Keycloak SPIs,\nOpenBao TLS, Gateways, Wazuh", fillcolor="#ECFDF5", color="#059669"];
+  s5 [label="5. Empirical Evaluation\n1,062 Automated Tests, Loghub,\nAtomic Red Team, Live E2E & Reboot", fillcolor="#FFFBEB", color="#D97706"];
+  s6 [label="6. Critical Synthesis\nSTRIDE Threat Model, SMB TCO,\nLimitations & Future Scope", fillcolor="#FFF1F2", color="#E11D48"];
+
+  s1 -> s2 -> s3 -> s4 -> s5 -> s6 [color="#334155"];
+  s5 -> s3 [label="Empirical Calibration\n(Loghub Weights & ATT&CK Rules)", style=dashed, color="#D97706"];
+}

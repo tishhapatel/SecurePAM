@@ -1,0 +1,29 @@
+digraph STRIDE {
+  
+  graph [fontname="Segoe UI", fontsize=11, bgcolor="white", pad="0.35", nodesep="0.45", ranksep="0.65", splines=polyline, compound=true];
+  node  [fontname="Segoe UI", fontsize=10, shape=box, style="rounded,filled", penwidth=1.4, margin="0.16,0.10"];
+  edge  [fontname="Segoe UI", fontsize=8.5, penwidth=1.3, arrowsize=0.75];
+
+  rankdir=TB;
+  label="Figure 4.16: SecurePAM STRIDE Threat Model & Security Trust Boundaries";
+  labelloc=t; fontsize=13;
+
+  subgraph cluster_tb1 {
+    label="Trust Boundary 1: Untrusted Client / Browser"; style="dashed,rounded"; color="#DC2626";
+    t1 [label="Threats: Spoofing (Stolen Password/Phishing),\nToken Theft, CSRF, URL Ticket Leakage\nMitigations: OIDC PKCE S256, TOTP/Email OTP,\nFirst-Frame WS Ticket, HttpOnly Cookies", fillcolor="#FEF2F2", color="#DC2626"];
+  }
+  subgraph cluster_tb2 {
+    label="Trust Boundary 2: Ingress & Control Plane (NGINX + FastAPI)"; style="dashed,rounded"; color="#D97706";
+    t2 [label="Threats: Elevation of Privilege, Tampering,\nSSRF/DNS Rebinding, DoS / Brute Force\nMitigations: DB RBAC (Token Roles Ignored),\nSelf-Approval Block (403), SSRF IP Pinning, Redis Rate Limits", fillcolor="#FFFBEB", color="#D97706"];
+  }
+  subgraph cluster_tb3 {
+    label="Trust Boundary 3: Secrets Vault & Persistence (OpenBao + PG + Redis)"; style="dashed,rounded"; color="#7C3AED";
+    t3 [label="Threats: Information Disclosure (Secret Exfiltration),\nVault Tampering, Repudiation\nMitigations: Internal-CA TLS, Split RO/WO Non-Root Tokens,\nOpenBao File Audit Log, SHA-256 Recording Integrity", fillcolor="#FAF5FF", color="#7C3AED"];
+  }
+  subgraph cluster_tb4 {
+    label="Trust Boundary 4: Privileged Gateways & Isolated Targets"; style="dashed,rounded"; color="#059669";
+    t4 [label="Threats: SSH MITM, Lateral Movement,\nBrowser Escape, Post-Expiry Session Persistence\nMitigations: Strict known_hosts Pinning, No Host Ports on Targets,\nRead-Only cap_drop:ALL Chromium + Egress Filter, 1s JIT Revocation", fillcolor="#ECFDF5", color="#059669"];
+  }
+
+  t1 -> t2 -> t3 -> t4 [color="#334155"];
+}

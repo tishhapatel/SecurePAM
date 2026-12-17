@@ -1,0 +1,19 @@
+digraph SSH_Flow {
+  
+  graph [fontname="Segoe UI", fontsize=11, bgcolor="white", pad="0.35", nodesep="0.45", ranksep="0.65", splines=polyline, compound=true];
+  node  [fontname="Segoe UI", fontsize=10, shape=box, style="rounded,filled", penwidth=1.4, margin="0.16,0.10"];
+  edge  [fontname="Segoe UI", fontsize=8.5, penwidth=1.3, arrowsize=0.75];
+
+  rankdir=TB;
+  label="Figure 4.10: Privileged SSH Gateway Launch, Host-Key Verification, Recording & Revocation Flow";
+  labelloc=t; fontsize=13;
+
+  s1 [label="1. POST /api/v1/sessions/ssh/launch (Bearer JWT + request_id + asset_id)\nRevalidates User, Asset, Active JITGrant, Concurrency Cap (<=2), Recording Writable", fillcolor="#EFF6FF", color="#2563EB"];
+  s2 [label="2. Mints Single-Use Redis Ticket (Bound to session_id, user_id, asset_id) -> HTTP 201", fillcolor="#EDE9FE", color="#7C3AED"];
+  s3 [label="3. Client Opens WS /api/v1/sessions/ssh/{id}/ws\nSends First Frame: {type:'auth', ticket:...} (Never in URL) -> Atomic Redis GETDEL", fillcolor="#CCFBF1", color="#0D9488"];
+  s4 [label="4. Backend Checks Pinned /data/ssh/known_hosts (flock-synced, mtime-cached)\nFetches Credential from OpenBao TLS -> AsyncSSH Connects to Target :22", fillcolor="#D1FAE5", color="#059669"];
+  s5 [label="5. Bidirectional xterm.js PTY Stream + Asciicast Recording + TranscriptTracker\nParallel 1s jit_auth_monitor Checks Grant Expiry & Revocation", fillcolor="#D1FAE5", color="#059669"];
+  s6 [label="6. Termination (User Close, Grant Expiry, or Admin Revoke -> WS 1008)\nCloses Upstream SSH Channel -> Finalizes Recording + SHA-256\nRuns Post-Session MITRE ATT&CK Analyzer -> AssetActivity + Wazuh SIEM", fillcolor="#FFE4E6", color="#E11D48"];
+
+  s1 -> s2 -> s3 -> s4 -> s5 -> s6;
+}

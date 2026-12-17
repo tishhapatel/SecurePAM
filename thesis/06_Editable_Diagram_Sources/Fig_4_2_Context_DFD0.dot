@@ -1,0 +1,27 @@
+digraph DFD0 {
+  
+  graph [fontname="Segoe UI", fontsize=11, bgcolor="white", pad="0.35", nodesep="0.45", ranksep="0.65", splines=polyline, compound=true];
+  node  [fontname="Segoe UI", fontsize=10, shape=box, style="rounded,filled", penwidth=1.4, margin="0.16,0.10"];
+  edge  [fontname="Segoe UI", fontsize=8.5, penwidth=1.3, arrowsize=0.75];
+
+  rankdir=LR;
+  label="Figure 4.2: SecurePAM System Context Diagram (Data Flow Diagram — Level 0)";
+  labelloc=t; fontsize=13;
+
+  ext_users [label="Privileged & Audit Users\n(Admin, Operator, Approver,\nAuditor, Viewer)", fillcolor="#EFF6FF", color="#2563EB"];
+  ext_idp [label="Keycloak 24.0 IdP\n+ MS Authenticator / Gmail SMTP", fillcolor="#FFFBEB", color="#D97706"];
+  core [label="0.0\nSecurePAM Zero-Trust\nRisk-Adaptive PAM\nPlatform", shape=Mrecord, fillcolor="#CCFBF1", color="#0D9488", penwidth=2.0];
+  ext_vault [label="OpenBao 2.7.1\nCredential Vault (TLS)", fillcolor="#EDE9FE", color="#7C3AED"];
+  ext_targets [label="Protected Infrastructure\nLinux SSH | Internal Web\n(Windows RDP Lab)", fillcolor="#D1FAE5", color="#059669"];
+  ext_siem [label="Wazuh 4.9.2 SIEM\n& Prometheus/Grafana", fillcolor="#FFE4E6", color="#E11D48"];
+
+  ext_users -> core [label="Access Requests, Approvals,\nLive Sessions, Audit Queries"];
+  core -> ext_users [label="Proxied Terminal/Web UI,\nRecordings, Risk Reports"];
+  ext_users -> ext_idp [label="Password + TOTP / Email OTP"];
+  ext_idp -> core [label="RS256 OIDC JWT & Auth Events"];
+  core -> ext_vault [label="Scoped Read/Write Token"];
+  ext_vault -> core [label="Target Credential (In-Memory Only)"];
+  core -> ext_targets [label="Brokered SSH / HTTP / VNC / RDP"];
+  ext_targets -> ext_siem [label="Endpoint Agent Logs"];
+  core -> ext_siem [label="SIEM JSON Audit & /metrics"];
+}

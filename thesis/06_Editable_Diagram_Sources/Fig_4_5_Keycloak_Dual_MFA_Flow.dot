@@ -1,0 +1,29 @@
+digraph Dual_MFA {
+  
+  graph [fontname="Segoe UI", fontsize=11, bgcolor="white", pad="0.35", nodesep="0.45", ranksep="0.65", splines=polyline, compound=true];
+  node  [fontname="Segoe UI", fontsize=10, shape=box, style="rounded,filled", penwidth=1.4, margin="0.16,0.10"];
+  edge  [fontname="Segoe UI", fontsize=8.5, penwidth=1.3, arrowsize=0.75];
+
+  rankdir=TB;
+  label="Figure 4.5: Keycloak OIDC Authorization Code + PKCE (S256) & Dual-MFA Authentication Workflow";
+  labelloc=t; fontsize=13;
+
+  step1 [label="1. SPA Generates PKCE code_verifier & S256 code_challenge\nRedirects Browser -> Keycloak /realms/securepam/protocol/openid-connect/auth", fillcolor="#EFF6FF", color="#2563EB"];
+  step2 [label="2. Keycloak Username/Password Form (REQUIRED)\nBrute-Force Guard (failureFactor=5, 60s wait)", fillcolor="#FEF3C7", color="#D97706"];
+  step3 [label="3. SecurePAM MFA Selection Sub-Flow (REQUIRED)\nDefault Primary: OTP Form | Alternative: 'Try another way'", shape=diamond, fillcolor="#FFFBEB", color="#D97706"];
+  m_totp [label="Method A (Primary): Microsoft Authenticator\nRFC 6238 TOTP (SHA1, 6 digits, 30s)\nReplay Rejected (codeReusable=false)", fillcolor="#D1FAE5", color="#059669"];
+  m_email [label="Method B (Alternative): SecurePAM Email OTP SPI\nSalted SHA-256 6-digit Code in AuthSessionNote\nGmail SMTP STARTTLS :587 -> user.getEmail()\n5 min TTL | 30s Cooldown | 5 Max Attempts", fillcolor="#EDE9FE", color="#7C3AED"];
+  step4 [label="4. Authorization Code Returned to http://localhost/\nSPA Exchanges Code + code_verifier -> RS256 Access Token (aud=securepam-app)", fillcolor="#CCFBF1", color="#0D9488"];
+  step5 [label="5. FastAPI OIDCTokenValidator Verifies RS256 via Cached JWKS\nResolves User Strictly by PostgreSQL User.external_id == JWT sub", fillcolor="#CCFBF1", color="#0D9488"];
+  audit [label="Audit & SIEM: securepam-otp-audit Listener + keycloak_mfa_sync\nImports LOGIN / LOGIN_ERROR / invalid_email_otp -> AuditLog & Wazuh", fillcolor="#FFE4E6", color="#E11D48"];
+
+  step1 -> step2 -> step3;
+  step3 -> m_totp [label="Primary Default"];
+  step3 -> m_email [label="'Try another way'"];
+  m_totp -> step4 [label="Valid TOTP"];
+  m_email -> step4 [label="Valid Email OTP"];
+  step4 -> step5;
+  m_totp -> audit [label="Invalid OTP -> LOGIN_ERROR", style=dashed, color="#E11D48"];
+  m_email -> audit [label="Invalid Code -> invalid_email_otp", style=dashed, color="#E11D48"];
+  step5 -> audit [label="USER_LOGIN", style=dashed, color="#E11D48"];
+}

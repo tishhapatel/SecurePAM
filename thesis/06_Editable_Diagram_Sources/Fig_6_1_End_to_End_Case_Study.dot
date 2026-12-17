@@ -1,0 +1,47 @@
+digraph E2E_CaseStudy {
+  
+  graph [fontname="Segoe UI", fontsize=11, bgcolor="white", pad="0.35", nodesep="0.45", ranksep="0.65", splines=polyline, compound=true];
+  node  [fontname="Segoe UI", fontsize=10, shape=box, style="rounded,filled", penwidth=1.4, margin="0.16,0.10"];
+  edge  [fontname="Segoe UI", fontsize=8.5, penwidth=1.3, arrowsize=0.75];
+
+  rankdir=TB;
+  label="Figure 6.1: Verified 16-Step End-to-End Privileged Access Case Study (Ubuntu Production Server)";
+  labelloc=t; fontsize=13;
+
+  subgraph cluster_r1 {
+    label="Steps 1-4: Authentication & Request"; style="rounded,filled"; fillcolor="#EFF6FF"; color="#2563EB";
+    c1 [label="1. Operator Logs In\n(Keycloak PKCE + MFA)"];
+    c2 [label="2. Requests Ubuntu Prod\n(SSH, 10 min, Justification)"];
+    c3 [label="3. Risk Engine Evaluates\n(MEDIUM/HIGH Score)"];
+    c4 [label="4. Policy Enforces\nAPPROVAL_REQUIRED"];
+    c1 -> c2 -> c3 -> c4;
+  }
+  subgraph cluster_r2 {
+    label="Steps 5-8: Approval, JIT & Vault Checkout"; style="rounded,filled"; fillcolor="#FEF3C7"; color="#D97706";
+    c5 [label="5. Operator Self-Approve\nDenied (HTTP 403)"];
+    c6 [label="6. Approver Reviews &\nApproves Request"];
+    c7 [label="7. JIT Grant Created\n(status=ACTIVE)"];
+    c8 [label="8. OpenBao TLS Supplies\npamprod (Audit Logged)"];
+    c5 -> c6 -> c7 -> c8;
+  }
+  subgraph cluster_r3 {
+    label="Steps 9-12: Live Session, Recording & Detection"; style="rounded,filled"; fillcolor="#D1FAE5"; color="#059669";
+    c9 [label="9. SSH Launched via WS\n(known_hosts Verified)"];
+    c10 [label="10. Executes Commands\n(whoami, hostname, id)"];
+    c11 [label="11. Asciicast & Transcript\nCaptured Continuously"];
+    c12 [label="12. Admin Revokes / TTL\nEnds -> WS 1008 Close"];
+    c9 -> c10 -> c11 -> c12;
+  }
+  subgraph cluster_r4 {
+    label="Steps 13-16: Forensics, SIEM & Re-Authorization"; style="rounded,filled"; fillcolor="#FFE4E6"; color="#E11D48";
+    c13 [label="13. Post-Session MITRE\nATT&CK Analyzer Runs"];
+    c14 [label="14. Events Flow to Wazuh\n(Rules 100100-100130)"];
+    c15 [label="15. Auditor Replays SSH\nRecording & Transcript"];
+    c16 [label="16. Post-Expiry Access\nBlocked -> New Request Req'd"];
+    c13 -> c14 -> c15 -> c16;
+  }
+
+  c4 -> c5;
+  c8 -> c9;
+  c12 -> c13;
+}

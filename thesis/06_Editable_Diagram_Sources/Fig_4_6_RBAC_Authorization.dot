@@ -1,0 +1,21 @@
+digraph RBAC {
+  
+  graph [fontname="Segoe UI", fontsize=11, bgcolor="white", pad="0.35", nodesep="0.45", ranksep="0.65", splines=polyline, compound=true];
+  node  [fontname="Segoe UI", fontsize=10, shape=box, style="rounded,filled", penwidth=1.4, margin="0.16,0.10"];
+  edge  [fontname="Segoe UI", fontsize=8.5, penwidth=1.3, arrowsize=0.75];
+
+  rankdir=LR;
+  label="Figure 4.6: Decoupled Identity & Internal PostgreSQL RBAC Authorization Flow";
+  labelloc=t; fontsize=13;
+
+  jwt [label="Verified RS256 JWT\n(sub = Keycloak UUID)\n[Token Roles Ignored]", fillcolor="#FEF3C7", color="#D97706"];
+  lookup [label="get_current_user()\nSELECT users WHERE\nexternal_id = sub\nAND is_active = true", fillcolor="#CCFBF1", color="#0D9488"];
+  roles [label="Active RBAC Roles\n• ADMIN (39 perms)\n• AUDITOR (12 perms)\n• APPROVER (9 perms)\n• OPERATOR (7 perms)\n• VIEWER (2 perms)", fillcolor="#EDE9FE", color="#7C3AED"];
+  check [label="PermissionChecker\n(resource:action)\n+ Separation of Duties\n(No Self-Approval / No Self-Edit)", shape=diamond, fillcolor="#FFFBEB", color="#D97706"];
+  allow [label="Authorized Execution\nProceed to Service Layer", fillcolor="#D1FAE5", color="#059669"];
+  deny [label="HTTP 403 Forbidden\nWrite ACCESS_DENIED\nAuditLog + SIEM Event", fillcolor="#FFE4E6", color="#E11D48"];
+
+  jwt -> lookup -> roles -> check;
+  check -> allow [label="Permitted", color="#059669"];
+  check -> deny [label="Denied", color="#E11D48"];
+}

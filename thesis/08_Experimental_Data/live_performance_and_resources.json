@@ -1,0 +1,489 @@
+{
+  "measured_at_utc": "2026-12-17T16:49:08Z",
+  "pkce_totp_full_auth_ms": 2678.04,
+  "api_latencies": {
+    "GET /health": {
+      "trials": 10,
+      "min_ms": 4.61,
+      "mean_ms": 7.02,
+      "median_ms": 6.14,
+      "p95_ms": 9.66,
+      "max_ms": 10.75
+    },
+    "GET /api/v1/auth/config": {
+      "trials": 10,
+      "min_ms": 4.6,
+      "mean_ms": 5.17,
+      "median_ms": 5.02,
+      "p95_ms": 5.34,
+      "max_ms": 7.13
+    },
+    "GET /api/v1/auth/me": {
+      "trials": 10,
+      "min_ms": 10.84,
+      "mean_ms": 15.21,
+      "median_ms": 13.52,
+      "p95_ms": 19.14,
+      "max_ms": 26.0
+    },
+    "GET /api/v1/dashboard/summary": {
+      "trials": 10,
+      "min_ms": 22.17,
+      "mean_ms": 28.06,
+      "median_ms": 27.62,
+      "p95_ms": 32.03,
+      "max_ms": 38.06
+    },
+    "GET /api/v1/assets": {
+      "trials": 10,
+      "min_ms": 19.8,
+      "mean_ms": 22.9,
+      "median_ms": 21.28,
+      "p95_ms": 30.13,
+      "max_ms": 30.98
+    },
+    "GET /api/v1/applications": {
+      "trials": 10,
+      "min_ms": 20.49,
+      "mean_ms": 23.68,
+      "median_ms": 23.11,
+      "p95_ms": 27.54,
+      "max_ms": 27.73
+    },
+    "GET /api/v1/policies": {
+      "trials": 10,
+      "min_ms": 20.03,
+      "mean_ms": 44.83,
+      "median_ms": 27.94,
+      "p95_ms": 79.07,
+      "max_ms": 112.83
+    },
+    "GET /api/v1/audit/": {
+      "trials": 10,
+      "min_ms": 20.2,
+      "mean_ms": 23.54,
+      "median_ms": 23.38,
+      "p95_ms": 26.78,
+      "max_ms": 27.12
+    },
+    "GET /api/v1/recordings/": {
+      "trials": 10,
+      "min_ms": 35.33,
+      "mean_ms": 59.25,
+      "median_ms": 52.58,
+      "p95_ms": 99.24,
+      "max_ms": 103.92
+    },
+    "GET /api/v1/asset-activity": {
+      "trials": 10,
+      "min_ms": 21.41,
+      "mean_ms": 32.96,
+      "median_ms": 31.15,
+      "p95_ms": 37.18,
+      "max_ms": 62.56
+    }
+  },
+  "docker_stats": [
+    {
+      "container": "securepam-wazuh-indexer",
+      "cpu_pct": 0.73,
+      "mem_usage_raw": "778.8MiB / 5.788GiB",
+      "mem_used_mib": 778.8,
+      "mem_pct": 13.14,
+      "pids": 82
+    },
+    {
+      "container": "securepam-wazuh-manager",
+      "cpu_pct": 29.9,
+      "mem_usage_raw": "466.8MiB / 5.788GiB",
+      "mem_used_mib": 466.8,
+      "mem_pct": 7.87,
+      "pids": 193
+    },
+    {
+      "container": "securepam-keycloak",
+      "cpu_pct": 0.15,
+      "mem_usage_raw": "427.3MiB / 5.788GiB",
+      "mem_used_mib": 427.3,
+      "mem_pct": 7.21,
+      "pids": 50
+    },
+    {
+      "container": "securepam-guacamole",
+      "cpu_pct": 0.09,
+      "mem_usage_raw": "316MiB / 5.788GiB",
+      "mem_used_mib": 316.0,
+      "mem_pct": 5.33,
+      "pids": 35
+    },
+    {
+      "container": "securepam-wazuh-dashboard",
+      "cpu_pct": 0.06,
+      "mem_usage_raw": "181.8MiB / 5.788GiB",
+      "mem_used_mib": 181.8,
+      "mem_pct": 3.07,
+      "pids": 12
+    },
+    {
+      "container": "securepam-backend",
+      "cpu_pct": 0.17,
+      "mem_usage_raw": "128.3MiB / 5.788GiB",
+      "mem_used_mib": 128.3,
+      "mem_pct": 2.17,
+      "pids": 8
+    },
+    {
+      "container": "securepam-openbao",
+      "cpu_pct": 0.85,
+      "mem_usage_raw": "106.7MiB / 5.788GiB",
+      "mem_used_mib": 106.7,
+      "mem_pct": 1.8,
+      "pids": 11
+    },
+    {
+      "container": "securepam-prometheus",
+      "cpu_pct": 0.0,
+      "mem_usage_raw": "64.1MiB / 5.788GiB",
+      "mem_used_mib": 64.1,
+      "mem_pct": 1.08,
+      "pids": 10
+    },
+    {
+      "container": "securepam-grafana",
+      "cpu_pct": 0.08,
+      "mem_usage_raw": "55.32MiB / 5.788GiB",
+      "mem_used_mib": 55.32,
+      "mem_pct": 0.93,
+      "pids": 11
+    },
+    {
+      "container": "securepam-postgres",
+      "cpu_pct": 0.01,
+      "mem_usage_raw": "44.8MiB / 5.788GiB",
+      "mem_used_mib": 44.8,
+      "mem_pct": 0.76,
+      "pids": 10
+    },
+    {
+      "container": "securepam-keycloak-postgres",
+      "cpu_pct": 0.01,
+      "mem_usage_raw": "37.39MiB / 5.788GiB",
+      "mem_used_mib": 37.39,
+      "mem_pct": 0.63,
+      "pids": 7
+    },
+    {
+      "container": "securepam-linux-prod",
+      "cpu_pct": 0.02,
+      "mem_usage_raw": "36.28MiB / 5.788GiB",
+      "mem_used_mib": 36.28,
+      "mem_pct": 0.61,
+      "pids": 38
+    },
+    {
+      "container": "securepam-lab-web-target",
+      "cpu_pct": 0.14,
+      "mem_usage_raw": "32.68MiB / 128MiB",
+      "mem_used_mib": 32.68,
+      "mem_pct": 25.53,
+      "pids": 5
+    },
+    {
+      "container": "securepam-linux-dev",
+      "cpu_pct": 0.02,
+      "mem_usage_raw": "32.02MiB / 5.788GiB",
+      "mem_used_mib": 32.02,
+      "mem_pct": 0.54,
+      "pids": 38
+    },
+    {
+      "container": "securepam-browser-isolation",
+      "cpu_pct": 0.01,
+      "mem_usage_raw": "23.1MiB / 3GiB",
+      "mem_used_mib": 23.1,
+      "mem_pct": 0.75,
+      "pids": 2
+    },
+    {
+      "container": "securepam-internal-admin-portal",
+      "cpu_pct": 0.02,
+      "mem_usage_raw": "16.28MiB / 5.788GiB",
+      "mem_used_mib": 16.28,
+      "mem_pct": 0.27,
+      "pids": 1
+    },
+    {
+      "container": "securepam-sensitive-finance-portal",
+      "cpu_pct": 0.02,
+      "mem_usage_raw": "12.7MiB / 5.788GiB",
+      "mem_used_mib": 12.7,
+      "mem_pct": 0.21,
+      "pids": 1
+    },
+    {
+      "container": "securepam-guacd",
+      "cpu_pct": 0.0,
+      "mem_usage_raw": "10.99MiB / 5.788GiB",
+      "mem_used_mib": 10.99,
+      "mem_pct": 0.19,
+      "pids": 1
+    },
+    {
+      "container": "securepam-redis",
+      "cpu_pct": 8.6,
+      "mem_usage_raw": "8.691MiB / 5.788GiB",
+      "mem_used_mib": 8.69,
+      "mem_pct": 0.15,
+      "pids": 6
+    },
+    {
+      "container": "securepam-nginx",
+      "cpu_pct": 0.0,
+      "mem_usage_raw": "7.551MiB / 5.788GiB",
+      "mem_used_mib": 7.55,
+      "mem_pct": 0.13,
+      "pids": 5
+    },
+    {
+      "container": "securepam-frontend",
+      "cpu_pct": 0.0,
+      "mem_usage_raw": "6.242MiB / 5.788GiB",
+      "mem_used_mib": 6.24,
+      "mem_pct": 0.11,
+      "pids": 5
+    },
+    {
+      "container": "securepam-lab-ssh-target",
+      "cpu_pct": 0.0,
+      "mem_usage_raw": "6.02MiB / 192MiB",
+      "mem_used_mib": 6.02,
+      "mem_pct": 3.14,
+      "pids": 13
+    },
+    {
+      "container": "securepam-ssh-target",
+      "cpu_pct": 0.0,
+      "mem_usage_raw": "5.379MiB / 5.788GiB",
+      "mem_used_mib": 5.38,
+      "mem_pct": 0.09,
+      "pids": 1
+    }
+  ],
+  "wazuh_live_summary": {
+    "total_alerts": 540,
+    "agents": {
+      "wazuh.manager": 514,
+      "securepam-linux-prod": 14,
+      "securepam-linux-dev": 12
+    },
+    "custom_rules_1001xx": {
+      "100100": 104,
+      "100113": 89,
+      "100118": 23,
+      "100102": 22,
+      "100116": 16,
+      "100117": 15,
+      "100119": 15,
+      "100114": 9,
+      "100104": 7,
+      "100115": 7,
+      "100101": 5,
+      "100108": 3,
+      "100110": 3
+    }
+  },
+  "benchmarks": {
+    "atomic_red_team": {
+      "attack_samples_total": 65,
+      "benign_samples_total": 30,
+      "legacy_rule_100106": {
+        "tp": 6,
+        "fp": 0,
+        "tn": 30,
+        "fn": 59,
+        "precision": 1.0,
+        "recall": 0.0923,
+        "f1": 0.169,
+        "fpr": 0.0,
+        "accuracy": 0.3789
+      },
+      "upgraded_mitre_analyzer": {
+        "tp": 55,
+        "fp": 0,
+        "tn": 30,
+        "fn": 10,
+        "precision": 1.0,
+        "recall": 0.8462,
+        "f1": 0.9167,
+        "fpr": 0.0,
+        "accuracy": 0.8947
+      },
+      "avg_latency_us": 183.75,
+      "false_positive_commands": [],
+      "per_technique": {
+        "T1003.008": {
+          "total": 5,
+          "detected": 5,
+          "recall": 1.0,
+          "missed_tests": []
+        },
+        "T1053.003": {
+          "total": 4,
+          "detected": 4,
+          "recall": 1.0,
+          "missed_tests": []
+        },
+        "T1059.004": {
+          "total": 17,
+          "detected": 10,
+          "recall": 0.5882,
+          "missed_tests": [
+            "New script file in the tmp directory",
+            "What shell is running",
+            "What shells are available",
+            "Command line scripts",
+            "Obfuscated command line scripts",
+            "Environment variable scripts",
+            "Creating shell using cpan command"
+          ]
+        },
+        "T1070.003": {
+          "total": 10,
+          "detected": 9,
+          "recall": 0.9,
+          "missed_tests": [
+            "Use Space Before Command to Avoid Logging to History"
+          ]
+        },
+        "T1070.004": {
+          "total": 4,
+          "detected": 4,
+          "recall": 1.0,
+          "missed_tests": []
+        },
+        "T1098.004": {
+          "total": 1,
+          "detected": 1,
+          "recall": 1.0,
+          "missed_tests": []
+        },
+        "T1136.001": {
+          "total": 4,
+          "detected": 4,
+          "recall": 1.0,
+          "missed_tests": []
+        },
+        "T1543.002": {
+          "total": 4,
+          "detected": 2,
+          "recall": 0.5,
+          "missed_tests": [
+            "Create SysV Service",
+            "TeamPCP Aqua Trivy Persistence"
+          ]
+        },
+        "T1548.001": {
+          "total": 10,
+          "detected": 10,
+          "recall": 1.0,
+          "missed_tests": []
+        },
+        "T1548.003": {
+          "total": 6,
+          "detected": 6,
+          "recall": 1.0,
+          "missed_tests": []
+        }
+      }
+    },
+    "loghub_risk": {
+      "total_auth_events_extracted": 2082,
+      "positive_malicious_events": 1959,
+      "negative_benign_events": 123,
+      "train_size": 1457,
+      "holdout_test_size": 625,
+      "default_weights_holdout_at_HIGH": {
+        "tp": 588,
+        "fp": 34,
+        "tn": 3,
+        "fn": 0,
+        "precision": 0.9453,
+        "recall": 1.0,
+        "f1": 0.9719,
+        "fpr": 0.9189,
+        "accuracy": 0.9456,
+        "avg_latency_us": 10.51,
+        "level_distribution": {
+          "HIGH": 81,
+          "CRITICAL": 541,
+          "LOW": 3
+        }
+      },
+      "default_weights_holdout_at_CRITICAL": {
+        "tp": 541,
+        "fp": 0,
+        "tn": 37,
+        "fn": 47,
+        "precision": 1.0,
+        "recall": 0.9201,
+        "f1": 0.9584,
+        "fpr": 0.0,
+        "accuracy": 0.9248,
+        "avg_latency_us": 13.37,
+        "level_distribution": {
+          "HIGH": 81,
+          "CRITICAL": 541,
+          "LOW": 3
+        }
+      },
+      "calibrated_weights_holdout_at_HIGH": {
+        "tp": 588,
+        "fp": 34,
+        "tn": 3,
+        "fn": 0,
+        "precision": 0.9453,
+        "recall": 1.0,
+        "f1": 0.9719,
+        "fpr": 0.9189,
+        "accuracy": 0.9456,
+        "avg_latency_us": 11.54,
+        "level_distribution": {
+          "CRITICAL": 588,
+          "HIGH": 34,
+          "LOW": 3
+        }
+      },
+      "calibrated_weights_holdout_at_CRITICAL": {
+        "tp": 588,
+        "fp": 0,
+        "tn": 37,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "fpr": 0.0,
+        "accuracy": 1.0,
+        "avg_latency_us": 11.86,
+        "level_distribution": {
+          "CRITICAL": 588,
+          "HIGH": 34,
+          "LOW": 3
+        }
+      },
+      "calibrated_weights": {
+        "PRODUCTION_ASSET": 25,
+        "CRITICAL_ASSET": 25,
+        "HIGH_CRITICALITY": 15,
+        "SENSITIVE_APPLICATION": 20,
+        "HIGH_PRIVILEGE_ROLE": 15,
+        "OUTSIDE_BUSINESS_HOURS": 15,
+        "UNKNOWN_CONTEXT": 25,
+        "REPEATED_AUTH_FAILURE": 35,
+        "UNUSUAL_ACCESS_PATTERN": 25,
+        "LONG_DURATION": 10
+      }
+    }
+  },
+  "total_securepam_memory_mib": 2805.24,
+  "container_count_measured": 23
+}

@@ -1,0 +1,23 @@
+digraph OpenBao_Flow {
+  
+  graph [fontname="Segoe UI", fontsize=11, bgcolor="white", pad="0.35", nodesep="0.45", ranksep="0.65", splines=polyline, compound=true];
+  node  [fontname="Segoe UI", fontsize=10, shape=box, style="rounded,filled", penwidth=1.4, margin="0.16,0.10"];
+  edge  [fontname="Segoe UI", fontsize=8.5, penwidth=1.3, arrowsize=0.75];
+
+  rankdir=LR;
+  label="Figure 4.9: OpenBao 2.7.1 Least-Privilege TLS Credential Retrieval & Audit Architecture";
+  labelloc=t; fontsize=13;
+
+  init [label="openbao-init (One-Shot)\nShamir 2-of-3 Unseal\nIssues Scoped Tokens:\n• app-token (RO, no-default)\n• writer-token (WO, no-default)", fillcolor="#FEF3C7", color="#D97706"];
+  be [label="FastAPI Backend\nValidates Active JITGrant\nNever Sends Secret to Client", fillcolor="#CCFBF1", color="#0D9488"];
+  bao [label="OpenBao 2.7.1 (Raft)\nhttps://openbao:8200\nInternal-CA TLS (ca.crt)\nKV v2: secret/securepam/*", fillcolor="#EDE9FE", color="#7C3AED"];
+  audit [label="/openbao/logs/audit.log\nHMAC-Hashed Audit Trail\n(Every Read/Write Logged)", shape=note, fillcolor="#FFE4E6", color="#E11D48"];
+  gw [label="Protocol Gateway\n(AsyncSSH / Guacamole)\nIn-Memory Target Auth Only", fillcolor="#D1FAE5", color="#059669"];
+
+  init -> bao [label="Unseal + Policies", color="#D97706"];
+  init -> be [label="/run/openbao/*-token (RO)", style=dashed, color="#7C3AED"];
+  be -> bao [label="GET secret/data/... (app-token)\n[write/sys -> HTTP 403]", color="#7C3AED"];
+  bao -> be [label="Target Username & Password"];
+  bao -> audit [label="Log Access Event", color="#E11D48"];
+  be -> gw [label="Authenticate Upstream Only"];
+}

@@ -1,0 +1,122 @@
+# Chapter 2: Literature Review and Existing Systems
+
+## 2.1 Privileged Access Management Literature
+
+Privileged Access Management (PAM) emerged from the recognition that perimeter defenses and conventional identity controls fail to adequately constrain accounts wielding administrative rights across operating systems, databases, hypervisors, and web consoles. Early security administration relied on shared superuser accounts (such as Unix `root` or Windows `Administrator`) where accountability degraded whenever multiple personnel knew the same password. Regulatory frameworks—including NIST SP 800-53 Revision 5 access control (`AC-2`, `AC-6`), identification and authentication (`IA-2`, `IA-5`), and audit accountability (`AU-2`, `AU-12`) families (National Institute of Standards and Technology, 2020), ISO/IEC 27001:2022 Annex A controls `A.5.15`, `A.8.2`, and `A.8.5` (International Organization for Standardization, 2022), and CIS Critical Security Controls v8 Controls 5 and 6 (Center for Internet Security, 2021)—explicitly mandate least privilege, unique administrative attribution, multi-factor authentication, credential protection, and tamper-evident session logging.
+
+Recent breach investigations reinforce why scholarly and industry attention has shifted sharply toward privileged identity defense. The 2024 Verizon DBIR documented that stolen credentials appear in roughly 31% of breaches over a ten-year horizon and represent 24% of initial access actions (Verizon, 2024), while the IBM Cost of a Data Breach Report 2024 found that credential-compromise incidents required an average of 292 days to identify and contain—longer than phishing (261 days) or social engineering (257 days) (IBM Security, 2024). Modern PAM literature therefore emphasizes four tightly coupled pillars: (1) eliminating standing privileges via Just-in-Time (JIT) authorization, (2) removing raw target secrets from human endpoints via centralized credential vaults, (3) mediating all administrative protocols through recorded proxies, and (4) continuously feeding high-context authorization and command telemetry into security analytics platforms.
+
+## 2.2 Zero Trust Architecture
+
+Traditional network security relied on an implicit trust zone inside an enterprise perimeter: once a user authenticated to a corporate LAN or VPN, internal servers were broadly reachable. NIST Special Publication 800-207 formally defines Zero Trust Architecture (ZTA) as an enterprise cybersecurity architecture built on the core premise that no implicit trust is granted to assets or user accounts based solely on physical or network location (Rose et al., 2020). Instead, every access request must be explicitly authenticated, authorized, and continuously evaluated per session.
+
+Syed et al. (2022) categorize ZTA realization around several foundational tenets:
+
+1. **Never Trust, Always Verify:** Every connection attempt—even originating from internal networks—undergoes explicit identity verification and authorization.
+2. **Least Privilege Access:** Subjects receive only the minimal scope and shortest duration required to execute a specific operational task.
+3. **Explicit Verification and Policy Decision/Enforcement Separation:** NIST SP 800-207 separates the logical control plane into a **Policy Engine (PE)** and **Policy Administrator (PA)**—collectively forming the **Policy Decision Point (PDP)**—which dynamically authorizes or revokes communication paths enforced by a **Policy Enforcement Point (PEP)** in the data plane (Rose et al., 2020).
+4. **Assume Breach:** Architectures are engineered to limit blast radius through micro-segmentation, encrypted internal channels, immutable auditing, and continuous monitoring.
+
+In the context of SecurePAM, these tenets map cleanly onto concrete architectural layers: FastAPI's `AccessDecisionService`, deterministic `RiskEngine`, and decoupled `PolicyEvaluator` operate as the Policy Decision Point, while the SSH gateway, Standard Web Proxy, Browser Isolation daemon, and Guacamole RDP tunnel function as protocol-aware Policy Enforcement Points. Critically, however, this thesis does not claim formal third-party ZTA certification merely because MFA and RBAC are deployed; full enterprise ZTA maturity additionally entails hardware-rooted device attestation and ubiquitous mutual TLS (mTLS) across every workload, which remain documented future enhancements.
+
+## 2.3 Access Control Models
+
+Access control models formalize how authorization decisions map subjects to objects and actions. Six principal paradigms inform modern PAM engineering:
+
+- **Discretionary Access Control (DAC):** Resource owners grant or revoke permissions at their discretion (e.g., POSIX file permissions). While flexible, DAC is susceptible to Trojan-horse privilege propagation and inconsistent administrative governance across SMBs.
+- **Mandatory Access Control (MAC):** Centralized security labels and clearance levels enforce non-discretionary policies (e.g., Bell-LaPadula or SELinux). MAC provides strong confinement but imposes steep administrative overhead for heterogeneous enterprise IT operations.
+- **Role-Based Access Control (RBAC):** Formalized by Sandhu et al. (1996) through the RBAC0–RBAC3 reference family and standardized by Ferraiolo et al. (2001) as the proposed NIST RBAC standard, RBAC decouples users from permissions via organizational roles and introduces Separation of Duties (SoD) constraints. RBAC simplifies administration and auditing, making it the baseline authorization structure for enterprise PAM.
+- **Attribute-Based Access Control (ABAC):** Defined in NIST SP 800-162 (Hu et al., 2014), ABAC evaluates policies over arbitrary attributes of the subject, resource, action, and environment (such as asset criticality, environment tier, time of day, and network context), enabling fine-grained dynamic decisions beyond static role tables.
+- **Risk-Adaptive Access Control (RAdAC):** Extending attribute-based authorization, Kandala et al. (2011) proposed an attribute-based RAdAC framework in which operational risk is dynamically estimated from contextual signals and weighed against mission need to permit, escalate, or deny access.
+- **Just-in-Time (JIT) Authorization:** Rather than holding permanent entitlements, JIT elevates or issues time-bounded access grants strictly upon approved request and automatically revokes access when the lease expires.
+
+SecurePAM implements a **hybrid authorization model combining RBAC (with static and dynamic Separation of Duties), attribute-aware policy evaluation (environment, protocol, criticality, business hours), deterministic RAdAC risk escalation, and strict JIT grant enforcement**. Notably, SecurePAM stores authoritative RBAC mappings inside its internal PostgreSQL database rather than trusting mutable identity-provider token claims, preventing privilege escalation via misconfigured IdP group mappings.
+
+## 2.4 Authentication and Identity Federation
+
+Modern Zero-Trust PAM decouples authentication from application-specific password tables through federated identity protocols:
+
+- **OAuth 2.0 and PKCE:** RFC 6749 specifies the OAuth 2.0 Authorization Framework for delegated access (Hardt, 2012). Because browser-based Single-Page Applications (SPAs) are public clients incapable of confidentially storing a client secret, RFC 7636 introduces Proof Key for Code Exchange (PKCE), cryptographically binding the authorization request (`code_challenge = BASE64URL(SHA256(code_verifier))`) to the token redemption request to defeat authorization code interception attacks (Sakimura et al., 2015).
+- **OpenID Connect (OIDC) and JWT:** OpenID Connect Core 1.0 layers standardized identity verification and discovery endpoints atop OAuth 2.0 (Sakimura et al., 2014), issuing cryptographically signed JSON Web Tokens (JWTs) defined in RFC 7519 (Jones et al., 2015). Resource servers validate asymmetric RS256 signatures against rotating JSON Web Key Sets (JWKS) while strictly verifying issuer (`iss`), audience (`aud`), and expiration (`exp`) claims.
+- **Multi-Factor Authentication (MFA):** NIST SP 800-63B establishes authenticator assurance levels (AAL1–AAL3), emphasizing multi-factor authentication to defeat single-factor credential theft (Grassi et al., 2017). Time-Based One-Time Passwords (TOTP), standardized in RFC 6238, derive six-digit codes from a shared secret and 30-second UTC epoch windows using HMAC-SHA1/SHA256 (M'Raihi et al., 2011). While phishing-resistant FIDO2/WebAuthn authenticators represent the strongest AAL3 tier, RFC 6238 TOTP via mobile apps (such as Microsoft Authenticator) and out-of-band Email OTP provide widely adoptable AAL2-aligned defenses for SMBs without specialized hardware token procurement.
+- **Step-Up Authentication:** Sensitive operations or elevated risk tiers can trigger renewed authentication scrutiny or additional approval gates prior to privileged session launch.
+
+## 2.5 Credential Management and Secrets Vaulting
+
+Hardcoded passwords, static SSH keys, and shared administrative credentials remain pervasive root causes of lateral movement. Modern secrets vaults mitigate credential sprawl by centralizing secrets inside encrypted storage backends protected by cryptographic sealing mechanisms.
+
+Shamir (1979) introduced threshold secret sharing, whereby a master encryption key is split into $n$ shares such that any $k$ shares ($k \le n$) reconstruct the secret while fewer than $k$ shares reveal zero information about it. HashiCorp Vault popularized this architecture in DevSecOps workflows, and its Linux Foundation open-source fork, **OpenBao** (OpenBao Contributors, 2025), preserves an open-source Mozilla Public License 2.0 (MPL-2.0) governance model with Raft integrated storage, Shamir threshold unsealing, versioned Key-Value (KV v2) secret storage, fine-grained path policies, TLS transport security, and HMAC-hashed audit logging. In a Zero-Trust PAM platform, the vault must enforce strict least-privilege separation: read-only checkout tokens cannot overwrite or inspect vault policies, and retrieved target credentials are injected strictly in backend memory into protocol gateways without ever traversing the user's browser.
+
+## 2.6 Privileged Session Management and Isolation
+
+Privileged session management mediates user-to-target interaction across heterogeneous administrative protocols:
+
+- **SSH Session Brokering:** Standardized in RFC 4251 (Ylönen & Lonvick, 2006), SSH secures remote Unix administration through transport encryption, server host-key authentication, and multiplexed channels. PAM SSH gateways terminate client connections (commonly via WebSockets and browser-based `xterm.js` emulators), authenticate upstream using vaulted credentials, enforce strict `known_hosts` host-key pinning to thwart Man-in-the-Middle (MITM) attacks, record interactive terminal I/O (e.g., asciicast format), and tear down upstream channels immediately upon JIT expiration or revocation.
+- **RDP Session Brokering:** Administrative access to Windows servers relies on Remote Desktop Protocol (RDP) secured with Network Level Authentication (NLA/CredSSP) and server TLS certificates. Clientless gateways such as **Apache Guacamole** (`guacd`) translate RDP over port 3389 into browser-renderable streams while enabling centralized session recording without exposing port 3389 to untrusted networks (Apache Software Foundation, 2024).
+- **Web Application Proxying and Browser Isolation:** Many modern administrative interfaces (finance consoles, cloud dashboards, hypervisor UIs) are web applications. A reverse HTTP proxy can enforce JIT authorization and Server-Side Request Forgery (SSRF) protection, but still renders untrusted DOM content directly inside the administrator's local browser. **Remote Browser Isolation (RBI)** strengthens this boundary by executing a disposable headless browser (e.g., Chromium inside a read-only, capability-dropped container) on the gateway, streaming only rendered pixels via RFB/VNC to the client, enforcing egress destination allow-lists, restricting clipboard/downloads, and capturing continuous MP4 video forensics.
+
+## 2.7 Risk-Based Authorization: Deterministic Scoring vs. Machine Learning
+
+Risk-based authorization evaluates contextual evidence to dynamically adjust friction or deny anomalous access. Across academic and industrial literature, two primary risk-computation methodologies exist:
+
+1. **Deterministic Weighted Rule Engines:** Compute an explicit, additive or matrix-based score over verifiable contextual attributes (target environment, asset criticality, user role privilege, time window, requested duration, authentication failure history, and access novelty). Deterministic engines offer complete explainability for compliance auditors, microsecond evaluation latency, deterministic unit-testability, zero cold-start data requirements, and predictable fail-safe behavior—properties particularly advantageous for SMBs lacking historical labeled telemetry datasets.
+2. **Machine Learning (ML) / Behavioral Anomaly Models:** Apply statistical clustering, sequence modeling, or supervised classifiers to learn user baseline behavior over months of telemetry. While ML can uncover subtle multi-feature correlations, it introduces training-data scarcity issues in small organizations, opaque false positives, model drift, and higher compute overhead.
+
+Importantly, **SecurePAM deliberately implements a deterministic 10-factor additive rule-scoring engine calibrated empirically against real-world OpenSSH telemetry (Loghub)** rather than an opaque AI/ML classifier. This thesis explicitly avoids mischaracterizing SecurePAM as an AI-driven system; instead, it rigorously evaluates the precision, recall, latency, and explainability advantages of empirically calibrated deterministic scoring for SMB PAM deployments.
+
+## 2.8 Security Monitoring, SIEM, and MITRE ATT&CK Detection
+
+Preventive access controls must be paired with detective monitoring to identify misuse of legitimately granted privileges. Security Information and Event Management (SIEM) platforms ingest structured audit events from identity providers, gateways, and endpoint agents to correlate multi-stage attacks. **Wazuh** is a widely deployed open-source XDR/SIEM platform integrating an OSSEC-derived manager, OpenSearch indexer, custom XML decoders/rules, and endpoint agents (Wazuh Inc., 2024).
+
+To standardize threat detection beyond brittle indicators of compromise, The MITRE Corporation introduced **MITRE ATT&CK**—an empirically grounded knowledge base of adversary Tactics, Techniques, and Procedures (TTPs) organized into techniques and sub-techniques (Strom et al., 2020). Validating detection rules against realistic adversary behaviors is commonly performed using **Red Canary's Atomic Red Team**, an open-source library of reproducible, atomic attack tests mapped directly to MITRE ATT&CK sub-techniques (Red Canary, 2024). Similarly, evaluating log-based anomaly and risk scoring engines benefits from open benchmark corpora such as **Loghub**, a curated collection of real-world system logs including OpenSSH authentication datasets published by Zhu et al. (2023). Pairing PAM session transcripts with ATT&CK-mapped detection rules bridges the traditional gap between access governance and SOC threat detection.
+
+## 2.9 Existing Commercial and Open-Source PAM Solutions
+
+To contextualize SecurePAM's architectural trade-offs, seven prominent commercial and open-source platforms were analyzed strictly from official vendor and project documentation:
+
+- **CyberArk Privileged Access Manager:** Market-leading commercial enterprise PAM providing vaulted password rotation, Privileged Session Manager (PSM) for SSH/RDP/web, JIT elevation, threat analytics, and enterprise SIEM integration, deployed via dedicated on-premises appliances or Privilege Cloud SaaS (CyberArk, 2024).
+- **BeyondTrust Privileged Remote Access / Password Safe:** Commercial PAM suite offering credential discovery, password vaulting, brokered SSH/RDP/web sessions, session recording, and risk analytics across hybrid environments (BeyondTrust, 2024).
+- **Delinea Secret Server:** Commercial vault-centric PAM providing credential storage, automated password rotation, workflow approvals, SSH/RDP proxying, and session recording (Delinea, 2024).
+- **ManageEngine PAM360:** Commercial unified PAM targeting mid-market and enterprise teams with credential vaulting, JIT privilege elevation, SSH/RDP/web session recording, and SIEM integration (ManageEngine, 2024).
+- **Teleport:** Modern identity-native infrastructure access platform offering open-source Community Edition and commercial Enterprise editions using short-lived certificates for SSH, Kubernetes, databases, and internal web apps; advanced governance features (such as granular access requests and enterprise compliance workflows) are tiered in commercial editions (Teleport, 2024).
+- **OpenBao / HashiCorp Vault:** Specialized secrets management engines providing dynamic secrets, encryption-as-a-service, and policy-governed KV vaulting (OpenBao Contributors, 2025). Crucially, a secrets vault alone is *not* a complete PAM platform—it lacks native SSH/RDP/browser session proxying, dual-control JIT access request UIs, and terminal/video recording.
+- **Apache Guacamole:** Clientless HTML5 remote desktop gateway supporting RDP, VNC, and SSH with optional session recording (Apache Software Foundation, 2024). Like a standalone vault, Guacamole is a remote access gateway rather than a full PAM suite—it does not natively provide risk-adaptive scoring, approval workflows, or least-privilege external vault orchestration.
+
+## 2.10 Comparative Analysis of Existing Solutions
+
+**Table 2.1** presents an evidence-based feature comparison across commercial PAM suites, open-source infrastructure components, and SecurePAM. Features not publicly confirmed in official documentation are transparently labeled *Not Verified*, and commercial pricing figures are never fabricated.
+
+**Table 2.1: Comparative Analysis of Commercial PAM Platforms, Open-Source Components, and SecurePAM**
+
+| Evaluation Criterion | CyberArk PAM | BeyondTrust PAM | Delinea Secret Server | ManageEngine PAM360 | Teleport (OSS / Ent.) | OpenBao (Standalone) | Apache Guacamole | **SecurePAM (Proposed)** |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **Deployment Model** | On-prem / SaaS | On-prem / SaaS | On-prem / Cloud | On-prem / Cloud | Self-hosted / Cloud | Self-hosted | Self-hosted | Self-hosted Docker Compose |
+| **Identity Mgmt / Federation** | AD / SAML / OIDC | AD / SAML / OIDC | AD / SAML / OIDC | AD / SAML / OIDC | SAML / OIDC / GitHub | OIDC / LDAP / AppRole | LDAP / OIDC / SAML | Keycloak OIDC PKCE + Internal DB |
+| **Multi-Factor Auth (MFA)** | Built-in + 3rd-party | Built-in + 3rd-party | Built-in + 3rd-party | Built-in + 3rd-party | TOTP / WebAuthn | Via IdP / TOTP | Via IdP / TOTP | Dual MFA: RFC 6238 TOTP + Email OTP SPI |
+| **RBAC & SoD** | Enterprise RBAC + Dual Control | Enterprise RBAC + Approvals | Enterprise RBAC + Approvals | RBAC + Workflows | RBAC (Workflows in Ent.) | Path ACL Policies | Connection-level RBAC | 5-Role PostgreSQL RBAC + Self-Approval Block |
+| **JIT Privileged Access** | Supported | Supported | Supported | Supported | Supported (Access Requests) | Dynamic Leases Only | Not Native | Full Request → Approval → Time-Bounded JIT |
+| **Risk-Adaptive Auth** | PTA / Analytics (Add-on) | Risk Analytics | Behavioral Analytics (Tiered) | Anomaly Detection | Device/Context (Ent.) | Not Native | Not Native | Deterministic 10-Factor Calibrated Engine |
+| **Credential Vaulting** | Proprietary Vault | Password Safe | Secret Server Vault | Encrypted Vault | Cert-Based (No Legacy Vault) | KV v2 / Dynamic Secrets | Local DB Only | OpenBao 2.7.1 TLS + Split RO/WO Tokens |
+| **SSH Session Brokering** | PSM SSH Proxy | Native SSH Proxy | SSH Proxy | SSH Gateway | Cert-Based SSH Proxy | SSH Cert Signing Only | Clientless SSH | AsyncSSH + Pinned `known_hosts` + 1s Revoke |
+| **RDP Session Brokering** | PSM RDP Proxy | Native RDP Proxy | RDP Proxy | RDP Gateway | Desktop Access (Ent.) | Not Native | Native `guacd` RDP | Guacamole `1.5.5` Gateway *(Live VM Pending)* |
+| **Web App Proxying** | PSM Web Connectors | Web Session Proxy | Web Password Filler | Web Auto-Login | App Access Reverse Proxy | Not Native | Not Native | `STANDARD_PROXY` (IP-Pinned SSRF Guard) |
+| **Browser Isolation (RBI)** | Remote PSM Browser | Isolated Jump | Remote Browser (Tiered) | Via Gateway | Not Native | Not Native | Not Native | Hardened Read-Only Chromium + Egress Filter |
+| **Session Recording** | Video + Keystroke | Video + Keystroke | Video + Keystroke | Video + Keystroke | SSH/Desktop Audit | Not Native | Graphical/Text Rec. | Asciicast + Transcript + FFmpeg MP4 + SHA-256 |
+| **MITRE ATT&CK Cmd Analysis** | PTA Threat Analytics | Behavioral Analytics | Add-on / SIEM | SIEM Integration | Audit Log Export | Not Native | Not Native | Built-in 10-Technique Post-Session Analyzer |
+| **SIEM Integration** | Syslog / Connectors | Syslog / Connectors | Syslog / Connectors | SIEM Connectors | Event Forwarders | File/Syslog Audit | Basic Logs | Native Wazuh 4.9.2 + 31 Custom Rules (`100100–100130`) |
+| **Open-Source Customization** | Proprietary / Closed | Proprietary / Closed | Proprietary / Closed | Proprietary / Closed | Open-Core (AGPL / Commercial) | Open-Source (MPL-2.0) | Open-Source (Apache 2.0) | Full Modular Open-Source Stack |
+| **Licensing Model** | Commercial Subscription | Commercial Subscription | Commercial Subscription | Commercial Subscription | Open-Core / Commercial | Free Open-Source | Free Open-Source | Zero Software License Cost (OSS Stack) |
+| **Infra Requirements** | Multi-server / Appliances | Multi-server / Appliance | Multi-server / Cloud | Windows/Linux Server | Cluster / Node Agents | Single Binary / Cluster | Lightweight Container | Single Host (2.8 GiB RAM Measured, 23 Containers) |
+| **SMB Cost Suitability** | Low (Enterprise Budget) | Low–Medium | Medium | Medium | Medium (Ent. Features Paid) | Partial (Vault Only) | Partial (Gateway Only) | **High (Full Modular PAM on Commodity Host)** |
+
+## 2.11 Research Gap
+
+Synthesizing the scholarly literature and industry landscape reveals a clear, actionable research gap:
+
+1. **The Commercial-vs.-Component Chasm:** Commercial PAM suites deliver integrated vaulting, approvals, risk scoring, session recording, and SIEM correlation, but at licensing and infrastructure footprints prohibitive for small and medium-sized organizations. Conversely, open-source tools address isolated slices of the problem—OpenBao vaults credentials, Keycloak authenticates identities, Guacamole brokers remote desktops, and Wazuh correlates alerts—leaving SMBs without a unified Zero-Trust PAM control plane.
+2. **Lack of Empirically Calibrated Open-Source Risk-Adaptive PAM:** Existing open-source access gateways rarely incorporate transparent, empirically calibrated risk engines that dynamically govern approval requirements and JIT grant lifetimes based on real authentication telemetry.
+3. **Under-Validated End-to-End Integration on Commodity Hardware:** Few academic prototypes verify the complete security lifecycle—spanning OIDC PKCE + Dual MFA, least-privilege TLS vaulting, isolated browser recording, post-session MITRE ATT&CK command detection, custom Wazuh rule correlation, and reboot persistence—simultaneously on modest SMB-grade hardware with transparent reporting of both strengths and limitations.
+
+## 2.12 Literature Review Summary
+
+This chapter established the theoretical and practical foundation for SecurePAM. NIST SP 800-207 Zero Trust principles, NIST RBAC/ABAC/RAdAC models, OAuth 2.0/OIDC PKCE + RFC 6238 TOTP standards, Shamir-based credential vaulting, containerized browser isolation, and MITRE ATT&CK-mapped SIEM analytics collectively define the architectural blueprint required to neutralize privileged credential abuse. The comparative analysis confirmed that while mature open-source components exist independently, integrating them into a cohesive, risk-adaptive, verifiable, and SMB-feasible PAM framework addresses a meaningful gap in both cybersecurity research and practical SME defense. Chapter 3 formalizes the research methodology and system requirements derived from these findings.

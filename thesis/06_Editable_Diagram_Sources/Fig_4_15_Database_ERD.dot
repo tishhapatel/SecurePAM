@@ -1,0 +1,55 @@
+digraph ERD {
+  
+  graph [fontname="Segoe UI", fontsize=11, bgcolor="white", pad="0.35", nodesep="0.45", ranksep="0.65", splines=polyline, compound=true];
+  node  [fontname="Segoe UI", fontsize=10, shape=box, style="rounded,filled", penwidth=1.4, margin="0.16,0.10"];
+  edge  [fontname="Segoe UI", fontsize=8.5, penwidth=1.3, arrowsize=0.75];
+
+  rankdir=TB;
+  label="Figure 4.15: SecurePAM Relational Database Entity-Relationship Architecture (21 PostgreSQL Tables)";
+  labelloc=t; fontsize=13;
+
+  users [label="{users | PK id (UUID)\lUK external_id (Keycloak sub)\lUK username, email\lfull_name, is_active, mfa_enabled\lfailed_login_count}", shape=record, fillcolor="#EFF6FF", color="#2563EB"];
+  roles [label="{roles | PK id (UUID)\lUK name (ADMIN/OPERATOR/...)\lis_system, is_active}", shape=record, fillcolor="#EFF6FF", color="#2563EB"];
+  perms [label="{permissions | PK id (UUID)\lUK name (resource:action)\lresource, action}", shape=record, fillcolor="#EFF6FF", color="#2563EB"];
+  ur [label="user_roles (M:N)", fillcolor="#F1F5F9", color="#475569"];
+  rp [label="role_permissions (M:N)", fillcolor="#F1F5F9", color="#475569"];
+
+  policies [label="{policies | PK id (UUID)\lname, risk_threshold\lallowed_roles/envs/protocols\lrequire_approval, jit_required\lrequire_mfa, require_recording\lmax_session_duration, deny_access}", shape=record, fillcolor="#CCFBF1", color="#0D9488"];
+  assets [label="{assets | PK id (UUID)\lname, hostname, ip_address, port\lprotocol (SSH/RDP), environment\lcriticality, FK policy_id}", shape=record, fillcolor="#D1FAE5", color="#059669"];
+  apps [label="{applications | PK id (UUID)\lname, target_url, access_mode\l(STANDARD_PROXY / ISOLATED_BROWSER)\lenvironment, criticality, FK policy_id}", shape=record, fillcolor="#D1FAE5", color="#059669"];
+  vrefs [label="{vault_refs | PK id (UUID)\lFK asset_id, FK application_id\lprovider (openbao), vault_path\lusername, secret_type}", shape=record, fillcolor="#EDE9FE", color="#7C3AED"];
+
+  reqs [label="{access_requests | PK id (UUID)\lrequest_number, FK user_id\lFK asset_id / application_id\lFK policy_id, status, risk_score\lrisk_level, risk_factors (JSON)}", shape=record, fillcolor="#FEF3C7", color="#D97706"];
+  apprs [label="{approvals | PK id (UUID)\lFK request_id, FK approver_id\lstatus, comment, decided_at}", shape=record, fillcolor="#FEF3C7", color="#D97706"];
+  jits [label="{jit_grants | PK id (UUID)\lFK request_id, FK user_id\lstarts_at, expires_at, status\lrevoked_by, revoked_at}", shape=record, fillcolor="#FEF3C7", color="#D97706"];
+
+  sess [label="{sessions | PK id (UUID)\lsession_number, FK user_id\lFK jit_grant_id, protocol, status\lstart_time, end_time, FK recording_id}", shape=record, fillcolor="#D1FAE5", color="#059669"];
+  sev [label="{session_events | PK id\lFK session_id, event_type, details}", shape=record, fillcolor="#ECFDF5", color="#059669"];
+  recs [label="{recordings | PK id (UUID)\lFK session_id, format (cast/mp4)\lfile_path, sha256_hash, status}", shape=record, fillcolor="#EDE9FE", color="#7C3AED"];
+
+  audits [label="{audit_logs | PK id (UUID)\levent_id, FK actor_id, action\ltarget_type, result, severity, details}", shape=record, fillcolor="#FFE4E6", color="#E11D48"];
+  revs [label="{risk_events & risk_findings | FK request_id / user_id\lrisk_score, rule_code, severity}", shape=record, fillcolor="#FFE4E6", color="#E11D48"];
+  acts [label="{asset_activities | PK id (UUID)\lFK asset_id, FK session_id\lcommand, wazuh_rule_id, severity}", shape=record, fillcolor="#FFE4E6", color="#E11D48"];
+  cfg [label="{app_settings & notifications | Runtime Risk/Session Policy\l& User Notifications}", shape=record, fillcolor="#F1F5F9", color="#475569"];
+
+  users -> ur -> roles;
+  roles -> rp -> perms;
+  policies -> assets;
+  policies -> apps;
+  assets -> vrefs;
+  apps -> vrefs;
+  users -> reqs;
+  assets -> reqs;
+  apps -> reqs;
+  policies -> reqs;
+  reqs -> apprs;
+  reqs -> jits;
+  jits -> sess;
+  sess -> sev;
+  sess -> recs;
+  sess -> acts;
+  assets -> acts;
+  users -> audits;
+  reqs -> revs;
+  users -> cfg [style=dashed];
+}

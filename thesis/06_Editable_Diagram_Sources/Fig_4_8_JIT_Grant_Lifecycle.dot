@@ -1,0 +1,29 @@
+digraph JIT_Lifecycle {
+  
+  graph [fontname="Segoe UI", fontsize=11, bgcolor="white", pad="0.35", nodesep="0.45", ranksep="0.65", splines=polyline, compound=true];
+  node  [fontname="Segoe UI", fontsize=10, shape=box, style="rounded,filled", penwidth=1.4, margin="0.16,0.10"];
+  edge  [fontname="Segoe UI", fontsize=8.5, penwidth=1.3, arrowsize=0.75];
+
+  rankdir=LR;
+  label="Figure 4.8: Access Request, Approval & Just-in-Time (JIT) Grant State Machine";
+  labelloc=t; fontsize=13;
+
+  pending [label="PENDING\n(Request Created)", fillcolor="#EFF6FF", color="#2563EB"];
+  appr_req [label="APPROVAL_REQUIRED\n(24h Approval TTL)", fillcolor="#FEF3C7", color="#D97706"];
+  denied [label="DENIED\n(Terminal)", fillcolor="#FFE4E6", color="#E11D48"];
+  rejected [label="REJECTED\n(Terminal)", fillcolor="#FFE4E6", color="#E11D48"];
+  cancelled [label="CANCELLED\n(Terminal)", fillcolor="#F1F5F9", color="#64748B"];
+  active [label="ACTIVE\n(JITGrant Issued:\nstarts_at -> expires_at)", fillcolor="#D1FAE5", color="#059669", penwidth=2.0];
+  expired [label="EXPIRED\n(60s Scheduler / 1s WS Monitor\nTerminates Upstream Session)", fillcolor="#F1F5F9", color="#475569"];
+  revoked [label="REVOKED\n(Admin/Approver Revoke\nImmediate WS 1008 Disconnect)", fillcolor="#FFE4E6", color="#E11D48"];
+
+  pending -> denied [label="Policy Deny"];
+  pending -> appr_req [label="Approval Needed"];
+  pending -> active [label="Auto-Approved"];
+  appr_req -> active [label="Approver Approves\n(Self-Approval Blocked 403)"];
+  appr_req -> rejected [label="Approver Rejects"];
+  appr_req -> cancelled [label="Requester Cancels"];
+  appr_req -> expired [label="24h Lapsed"];
+  active -> expired [label="TTL Reached"];
+  active -> revoked [label="Manual Revocation"];
+}

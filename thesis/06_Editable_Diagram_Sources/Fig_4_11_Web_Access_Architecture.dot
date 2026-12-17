@@ -1,0 +1,33 @@
+digraph Web_Access {
+  
+  graph [fontname="Segoe UI", fontsize=11, bgcolor="white", pad="0.35", nodesep="0.45", ranksep="0.65", splines=polyline, compound=true];
+  node  [fontname="Segoe UI", fontsize=10, shape=box, style="rounded,filled", penwidth=1.4, margin="0.16,0.10"];
+  edge  [fontname="Segoe UI", fontsize=8.5, penwidth=1.3, arrowsize=0.75];
+
+  rankdir=TB;
+  label="Figure 4.11: Dual-Mode Privileged Web Application Access (Standard Proxy vs. Isolated Browser)";
+  labelloc=t; fontsize=13;
+
+  user [label="Authorized Operator Browser (Active JITGrant)", fillcolor="#EFF6FF", color="#2563EB"];
+
+  subgraph cluster_std {
+    label="Mode 1: STANDARD_PROXY (Medium-Risk Internal Portals)"; style="rounded,filled"; fillcolor="#F0FDFA"; color="#0D9488";
+    wp1 [label="POST /sessions/web-proxy/launch\n+ POST .../browser-session\nMints Path-Scoped HttpOnly Cookie"];
+    wp2 [label="StandardWebProxyGateway\nSSRF & DNS-Rebinding IP Pinning\nExternal Redirect Blocking\nLive JIT Check on Every Request"];
+    wp3 [label="Internal Administration Portal\n(internal-admin-portal:8080)\n[No Auto Credential Fill]"];
+    wp1 -> wp2 -> wp3;
+  }
+
+  subgraph cluster_iso {
+    label="Mode 2: ISOLATED_BROWSER (High-Risk Sensitive Production Portals)"; style="rounded,filled"; fillcolor="#ECFDF5"; color="#059669";
+    ib1 [label="POST /sessions/web/launch\n+ WS /sessions/web/{id}/ws\nFirst-Frame Ticket + {type:'go'} + RFB 003.008"];
+    ib2 [label="securepam-browser-isolation (:6090)\nRead-Only Rootfs | cap_drop:ALL | mem_limit:3g\nDestination Egress Filter (Blocks Non-Registered Hosts)\nClipboard/Download Filter | Xvfb + Chromium + x11vnc"];
+    ib3 [label="Sensitive Finance Portal\n(sensitive-finance-portal:8080)"];
+    ib4 [label="FFmpeg Screen Capture\n-movflags +faststart MP4\n+ SHA-256 -> /recordings/web"];
+    ib1 -> ib2 -> ib3;
+    ib2 -> ib4 [label="Real-Time Frame Capture", color="#7C3AED"];
+  }
+
+  user -> wp1 [label="STANDARD_PROXY"];
+  user -> ib1 [label="ISOLATED_BROWSER (noVNC)"];
+}

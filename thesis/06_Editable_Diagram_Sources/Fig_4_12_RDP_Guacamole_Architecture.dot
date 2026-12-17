@@ -1,0 +1,23 @@
+digraph RDP_Arch {
+  
+  graph [fontname="Segoe UI", fontsize=11, bgcolor="white", pad="0.35", nodesep="0.45", ranksep="0.65", splines=polyline, compound=true];
+  node  [fontname="Segoe UI", fontsize=10, shape=box, style="rounded,filled", penwidth=1.4, margin="0.16,0.10"];
+  edge  [fontname="Segoe UI", fontsize=8.5, penwidth=1.3, arrowsize=0.75];
+
+  rankdir=LR;
+  label="Figure 4.12: Apache Guacamole RDP Gateway Architecture (Live Windows Target Pending VM)";
+  labelloc=t; fontsize=13;
+
+  fe [label="React Frontend\nGuacamole-JS Client", fillcolor="#EFF6FF", color="#2563EB"];
+  be [label="FastAPI Backend\nrdp_sessions.py + rdp_gateway.py\nRDP_GATEWAY_ENABLED=true\nRDP_IGNORE_CERT=false", fillcolor="#CCFBF1", color="#0D9488"];
+  bao [label="OpenBao TLS\nWindows Credential", fillcolor="#EDE9FE", color="#7C3AED"];
+  guacd [label="securepam-guacd:4822\n(guacamole/guacd:1.5.5)\nRunning & Healthy", fillcolor="#D1FAE5", color="#059669"];
+  rec [label="RDP Recording Store\n/data/recordings/rdp", shape=folder, fillcolor="#EDE9FE", color="#7C3AED"];
+  win [label="Windows Pro / Server VM\n(RDP :3389, NLA Enforced,\nPinned TLS Cert, Event 4688/4104)\n[NOT PROVISIONED ON WIN 11 HOME]", fillcolor="#FEF2F2", color="#B91C1C", style="rounded,filled,dashed"];
+
+  fe -> be [label="WS /sessions/rdp/{id}/ws"];
+  be -> bao [label="Checkout Cred"];
+  be -> guacd [label="Guacamole Protocol :4822"];
+  guacd -> rec [label="Guac Recording"];
+  guacd -> win [label="RDP + NLA/CredSSP :3389", style=dashed, color="#B91C1C"];
+}
